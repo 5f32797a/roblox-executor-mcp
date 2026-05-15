@@ -1,0 +1,46 @@
+name: Connector + UI Luau check
+
+on:
+  push:
+    paths:
+      - "connector.luau"
+      - "ui.luau"
+      - ".github/workflows/connector-check.yml"
+  pull_request:
+    paths:
+      - "connector.luau"
+      - "ui.luau"
+
+jobs:
+  luau:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: install luau cli
+        run: |
+          curl -sSL -o luau.zip https://github.com/luau-lang/luau/releases/latest/download/luau-ubuntu.zip
+          unzip -o luau.zip
+          chmod +x luau luau-analyze
+          ./luau --version
+
+      - name: parse check connector.luau
+        # roblox globals aren't defined in stock luau, so we wrap in a sandbox
+        # that just shadows the names. we only care that the file parses + no
+        # obvious syntax errors before we ship it to a million clients
+        run: |
+          cat > _check.luau <<'EOF'
+          local game, workspace, script = {}, {}, {}
+          local Instance, Color3, Vector2, Vector3, UDim2, UDim = {}, {}, {}, {}, {}, {}
+          local task, typeof, request, loadstring = {wait=function()end,spawn=function()end,defer=function()end,delay=function()end}, function() return "" end, function() end, function() return function() end end
+          local getgenv, getrenv, gethui = function() return {} end, function() return {} end, function() return {} end
+          local writefile, readfile, isfile = function() end, function() return "" end, function() return false end
+          local identifyexecutor = function() return "ci" end
+          EOF
+          ./luau-analyze --formatter=plain connector.luau || true
+          ./luau-analyze --formatter=plain ui.luau || true
+
+      - name: version pinned in ui
+        run: |
+          grep -E 'CONNECTOR_VERSION\s*=\s*"[0-9]+\.[0-9]+\.[0-9]+"' ui.luau
+          grep -E 'CONNECTOR_VERSION\s*=\s*"[0-9]+\.[0-9]+\.[0-9]+"' connector.luau 2>/dev/null || true

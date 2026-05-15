@@ -1,6 +1,7 @@
 {
   "name": "roblox-mcp-server",
-  "version": "1.0.0",
+  "version": "3.0.0",
+  "connectorVersion": "3.0.0",
   "description": "An MCP server for interacting with Roblox Game Clients",
   "type": "module",
   "main": "dist/index.js",

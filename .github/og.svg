@@ -1,0 +1,82 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 630" width="1200" height="630" role="img" aria-label="Roblox Executor MCP">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#08080c"/>
+      <stop offset="1" stop-color="#15101f"/>
+    </linearGradient>
+    <radialGradient id="orb1" cx="0.3" cy="0.3" r="0.5">
+      <stop offset="0" stop-color="#8264ff" stop-opacity="0.5"/>
+      <stop offset="1" stop-color="#8264ff" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="orb2" cx="0.7" cy="0.7" r="0.45">
+      <stop offset="0" stop-color="#50c8ff" stop-opacity="0.45"/>
+      <stop offset="1" stop-color="#50c8ff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="logoGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#8264ff"/>
+      <stop offset="1" stop-color="#50c8ff"/>
+    </linearGradient>
+    <linearGradient id="titleGrad" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#c4b9ff"/>
+    </linearGradient>
+    <linearGradient id="accentLine" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#8264ff" stop-opacity="0"/>
+      <stop offset="0.5" stop-color="#8264ff" stop-opacity="1"/>
+      <stop offset="1" stop-color="#50c8ff" stop-opacity="0"/>
+    </linearGradient>
+    <filter id="blur"><feGaussianBlur stdDeviation="40"/></filter>
+    <pattern id="grid" x="0" y="0" width="48" height="48" patternUnits="userSpaceOnUse">
+      <path d="M 48 0 L 0 0 0 48" fill="none" stroke="#ffffff" stroke-width="0.5" stroke-opacity="0.04"/>
+    </pattern>
+  </defs>
+
+  <rect width="1200" height="630" fill="url(#bg)"/>
+  <rect width="1200" height="630" fill="url(#grid)"/>
+  <ellipse cx="280" cy="200" rx="360" ry="280" fill="url(#orb1)" filter="url(#blur)"/>
+  <ellipse cx="920" cy="500" rx="320" ry="240" fill="url(#orb2)" filter="url(#blur)"/>
+
+  <rect x="0" y="0" width="1200" height="3" fill="url(#accentLine)"/>
+
+  <g transform="translate(80, 90)">
+    <rect width="84" height="84" rx="22" fill="url(#logoGrad)"/>
+    <text x="42" y="62" font-family="ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif" font-weight="900" font-size="52" fill="#fff" text-anchor="middle">M</text>
+  </g>
+
+  <text x="190" y="135" font-family="ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif" font-size="22" font-weight="700" fill="#8264ff" letter-spacing="6">ROBLOX EXECUTOR MCP</text>
+  <text x="190" y="172" font-family="ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif" font-size="16" fill="#9090b0">v3.0.0 fork · DexCodeSX</text>
+
+  <text x="80" y="290" font-family="ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif" font-size="76" font-weight="800" fill="url(#titleGrad)">Bridge your executor</text>
+  <text x="80" y="370" font-family="ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif" font-size="76" font-weight="800" fill="url(#titleGrad)">to anything that thinks.</text>
+
+  <text x="80" y="430" font-family="ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif" font-size="22" fill="#a8a8c8">Server side decompile race · GitHub mirror redirect · bytecode disasm · cache that never forgets</text>
+
+  <g transform="translate(80, 490)" font-family="ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif" font-size="16" font-weight="600">
+    <g transform="translate(0, 0)">
+      <rect width="180" height="44" rx="22" fill="#1a1a26" stroke="#3a3a5c" stroke-width="1"/>
+      <circle cx="22" cy="22" r="5" fill="#8264ff"/>
+      <text x="38" y="28" fill="#d8d8f0">SHA384 cache</text>
+    </g>
+    <g transform="translate(196, 0)">
+      <rect width="200" height="44" rx="22" fill="#1a1a26" stroke="#3a3a5c" stroke-width="1"/>
+      <circle cx="22" cy="22" r="5" fill="#50c8ff"/>
+      <text x="38" y="28" fill="#d8d8f0">GitHub mirror</text>
+    </g>
+    <g transform="translate(412, 0)">
+      <rect width="220" height="44" rx="22" fill="#1a1a26" stroke="#3a3a5c" stroke-width="1"/>
+      <circle cx="22" cy="22" r="5" fill="#50e8a0"/>
+      <text x="38" y="28" fill="#d8d8f0">Provider race</text>
+    </g>
+    <g transform="translate(648, 0)">
+      <rect width="220" height="44" rx="22" fill="#1a1a26" stroke="#3a3a5c" stroke-width="1"/>
+      <circle cx="22" cy="22" r="5" fill="#ffb840"/>
+      <text x="38" y="28" fill="#d8d8f0">Bytecode disasm</text>
+    </g>
+  </g>
+
+  <g transform="translate(950, 90)" font-family="ui-sans-serif, monospace" font-size="11" fill="#5c5c80">
+    <text x="0" y="0">// connector v3.0.0</text>
+    <text x="0" y="18">// 30 routes</text>
+    <text x="0" y="36">// identity 8</text>
+  </g>
+</svg>

@@ -1,118 +1,206 @@
 <p align="center">
-  <img src="docs/banner.svg" alt="Roblox Executor MCP" width="900"/>
+  <img src=".github/og.svg" alt="Roblox Executor MCP" width="900"/>
 </p>
 
-# Roblox Executor MCP Server
+<h1 align="center">Roblox Executor MCP <sup><code>v3.0.0</code></sup></h1>
+<p align="center"><i>DexCodeSX fork. heavily rebuilt decompile pipeline, in game UI, version aware connector.</i></p>
 
-An MCP server that allows Agents to interact with a running Roblox game client — execute code, inspect scripts, spy on remotes, and more.
+<p align="center">
+  <a href="#install"><img src="https://img.shields.io/badge/install-1m-8264ff?style=for-the-badge" alt="install"></a>
+  <a href="#new-in-3"><img src="https://img.shields.io/badge/what's%20new-v3.0.0-50c8ff?style=for-the-badge" alt="whats new"></a>
+  <a href="https://github.com/DexCodeSX/roblox-executor-mcp/actions"><img src="https://img.shields.io/github/actions/workflow/status/DexCodeSX/roblox-executor-mcp/ci.yml?style=for-the-badge&label=ci" alt="ci"></a>
+</p>
 
-## Dashboard
+---
 
-Roblox Executor MCP includes a local web dashboard at:
+## what it does
 
-```text
-http://localhost:16384/
+bridges any MCP capable client (Claude Code, Cursor, etc) to a Roblox executor running in a real game session. lets the model decompile scripts, spy remotes, click buttons, type text, fire signals, run lua, all from chat.
+
+upstream by `notpoiu`. this fork rebuilds the decompile path end to end and adds a real UI.
+
+---
+
+## <a id="new-in-3"></a>new in v3.0.0
+
+### decompile pipeline that doesn't fail
+
+old chain (lua.expert then medal then konstant) ran client side, fell over on big scripts. PlayerModule decompile would 50x after 112 seconds.
+
+new pipeline lives on the server:
+
+```
+client sends bytecode
+    ↓
+[1] SHA384 cache hit       instant return (every decompile cached forever)
+    ↓
+[2] CoreScript path?       pull pristine source from MaximumADHD/Roblox-Client-Tracker
+    ↓
+[3] race lua.expert + medal + konstant in parallel    first valid wins
+    ↓
+[4] fall back to Delta native decompile
 ```
 
-Use it to see connected Roblox clients, inspect scripts, run tools, view server logs, configure semantic search, and index games for semantic script search.
+PlayerModule and all CoreScripts now return clean Roblox source in under a second.
 
-## Features
+### new HTTP api
 
-- **Code Execution** — Run Lua code and fetch data from the game client.
-- **Script Inspection** — Decompile scripts and search across all sources.
-- **Instance Search** — CSS-like selectors and hierarchy trees.
-- **Remote Spy** — Intercept, log, block, and ignore Remotes/Bindables via [Cobalt](https://github.com/notpoiu/cobalt).
-- **GUI Interaction** — Click buttons and type into text boxes.
-- **Screenshot** — Capture Roblox window screenshots (Windows only).
-- **Multi-Client** — Connect multiple Roblox clients at once.
-- **Primary / Secondary** — Multiple MCP instances auto-coordinate with automatic promotion. Supports remote relaying via `--baseurl`. See [Advanced](docs/advanced.md).
+| route                            | what it does                                                    |
+|----------------------------------|-----------------------------------------------------------------|
+| `POST /api/decompile`            | the orchestrator above. takes bytecode, returns source          |
+| `POST /api/decompile/disasm`     | full bytecode disasm with `LOP_NATIVECALL` highlighting         |
+| `POST /api/decompile/constants`  | extract every string / number / import without decompiling      |
+| `POST /api/decompile/diff`       | per proto hash diff between two bytecode versions               |
+| `GET  /api/decompile/stats`      | cache hit rate, provider wins, entry count                      |
+| `GET  /api/version`              | server + connector version, platform aware update hints         |
+| `GET  /script.luau`              | served connector (always in sync with running server)           |
+| `GET  /ui.luau`                  | in game settings + connection UI                                |
 
-## Prerequisites
+### in game UI
 
-- **Node.js** ≥ 18
-- **A Roblox executor** that supports `loadstring`, `request`, and (preferably) `WebSocket`
+new `ui.luau` ships a glassy connection panel. drop it in the executor:
 
-## Quick Start
+```lua
+loadstring(game:HttpGet("https://your-bridge-url/ui.luau"))()
+```
 
-### 1. Clone the server
+features:
+- bridge URL input with paste / clear / autosave
+- version pill that turns green / yellow / red based on `/api/version` compare
+- platform aware "how to update" hint (macos / linux / termux / wsl / windows)
+- live activity log of the handshake
+- settings drawer with three toggles (websocket / lazy decomp / autoconnect)
+- drag works on mouse + touch
+- animated background orbs that drift behind the window
+- saved URL auto checks on open
+
+### version sync
+
+connector reports its version + platform to `/api/version`. server replies with one of:
+
+| status     | what happens                                                      |
+|------------|-------------------------------------------------------------------|
+| `current`  | green pill, boots normally                                        |
+| `outdated` | yellow banner with platform specific update command, boots anyway |
+| `blocked`  | red banner, boot refused, you must update first                   |
+
+`MIN_BOOTABLE_CONNECTOR` in `src/http/routes/api/version.ts` gates blocked vs outdated. bump it when the server adds a contract the old connector can't speak.
+
+---
+
+## <a id="install"></a>install
 
 ```bash
-git clone https://github.com/notpoiu/roblox-executor-mcp.git
+git clone https://github.com/DexCodeSX/roblox-executor-mcp
 cd roblox-executor-mcp
+npm install
+npm run build
+npm start
 ```
 
-### 2. Run the harness installer
+server listens on `:16384`. dashboard at `http://localhost:16384/`.
 
-The installer builds the server, lets you choose AI clients, writes supported MCP configs, and prints the Roblox loader script.
+expose it to your phone via cloudflared:
+
+```bash
+cloudflared tunnel --url http://localhost:16384
+```
+
+paste the `https://*.trycloudflare.com` URL into the in game UI.
+
+### register with your MCP client
 
 ```bash
 npm run install:harnesses
-```
-
-If your terminal has trouble with the interactive picker, use the plain numbered prompt:
-
-```bash
+# or non interactive:
 npm run install:harnesses -- --plain
 ```
 
-It can also help with:
+writes the right config for Claude Code / Cursor / etc and prints the loader.
 
-- cross-machine setup on the same LAN
-- copying the Roblox loader to your clipboard
-- optional Ollama `embeddinggemma` setup for semantic indexing
-- pulling latest repo changes before install/build
+---
 
-To update an existing install later, run:
+## usage from delta
+
+simplest path, recommended:
+
+```lua
+loadstring(game:HttpGet("https://your-bridge-url/ui.luau"))()
+```
+
+skip the UI, boot the connector directly:
+
+```lua
+getgenv().BridgeURL = "your-bridge-url"
+loadstring(game:HttpGet("https://your-bridge-url/script.luau"))()
+```
+
+options:
+
+```lua
+getgenv().BridgeURL = "localhost:16384"
+getgenv().DisableWebSocket = true                    -- http polling, steadier on mobile
+getgenv().DisableInitialScriptDecompMapping = true   -- lazy: start mapping on first /grep call
+```
+
+---
+
+## architecture
+
+```
+src/
+  decompile/
+    cache.ts            SHA384 disk cache at ~/.roblox-mcp/decompile-cache/
+    github-mirror.ts    maps CoreScript paths to MaximumADHD/Roblox-Client-Tracker
+    providers.ts        lua.expert + medal + konstant racers
+    orchestrator.ts     ties it all together
+    luau-bytecode.ts    pure TS Luau bytecode reader (v3 through v6)
+  http/
+    routes/
+      api/decompile.ts             POST orchestrator
+      api/decompile/disasm.ts      POST bytecode disasm + LOP_NATIVECALL scan
+      api/decompile/constants.ts   POST string/number/import extract
+      api/decompile/diff.ts        POST per proto hash diff
+      api/decompile/stats.ts       GET  cache stats
+      api/version.ts               GET  version + platform compare
+      script.luau.ts               GET  connector
+      ui.luau.ts                   GET  in game UI
+  tools/                  MCP tools (script-grep, get-script-content, etc)
+  bridge/                 connector handshake, websocket fallback
+```
+
+cache survives restarts. entries are content addressed by bytecode SHA384, so the same decompile is never paid for twice across any client, any place, any session.
+
+---
+
+## bytecode disassembler example
 
 ```bash
-npm run update
+curl -X POST http://localhost:16384/api/decompile/disasm \
+  -H 'Content-Type: application/json' \
+  -d '{"bytecodeBase64":"BAUDfgEHQF..."}'
 ```
 
-The update command can stop currently running MCP server processes, optionally pull latest changes, and always rebuilds the server.
+returns:
 
-### Manual setup
-
-If you prefer to configure a client yourself, use the setup guide for your client:
-
-| Client | Guide |
-|---|---|
-| Cursor | [Setup Guide](docs/setup-cursor.md) |
-| Claude Desktop | [Setup Guide](docs/setup-claude-desktop.md) |
-| Claude Code | [Setup Guide](docs/setup-claude-code.md) |
-| Codex CLI | [Setup Guide](docs/setup-codex.md) |
-| Windsurf | [Setup Guide](docs/setup-windsurf.md) |
-| Antigravity | [Setup Guide](docs/setup-antigravity.md) |
-
-### 3. Connect from Roblox
-
-The installer prints this for you. Put it in your executor or Auto Execute:
-
-```lua
-local bridgeUrl = getgenv().BridgeURL or "localhost:16384"
-loadstring(game:HttpGet("http://" .. bridgeUrl .. "/script.luau"))()
+```
+-- Bytecode v6, 142 strings, 17 protos
+-- proto[0] init (params=0 ups=0 vararg=true stack=12 children=3)
+    0: GETIMPORT          A=0 B=1 C=0    ; game.GetService
+    1: NAMECALL           A=0 B=0 C=0 AUX=...  ; "GetService"
 ```
 
-**Optional settings** (set before the `loadstring`):
-```lua
-getgenv().BridgeURL = "10.0.0.4:16384"                  -- default: localhost:16384
-getgenv().DisableWebSocket = true                        -- force HTTP polling
-getgenv().DisableInitialScriptDecompMapping = true       -- skip initial decompilation
-```
+plus a `nativeCalls` array pointing at every `LOP_NATIVECALL` site. those skip the Lua VM and your `hookmetamethod` hooks won't see them mid execution. useful for AC analysis.
 
-After the MCP server starts and Roblox connects, open the dashboard:
+---
 
-```text
-http://localhost:16384/
-```
+## credits
 
-## Community
+- upstream: [notpoiu/roblox-executor-mcp](https://github.com/notpoiu/roblox-executor-mcp)
+- CoreScript mirror: [MaximumADHD/Roblox-Client-Tracker](https://github.com/MaximumADHD/Roblox-Client-Tracker)
+- decompile providers: [lua.expert](https://lua.expert), [medal.upio.dev](https://medal.upio.dev), Konstant
+- Luau bytecode spec: [luau-lang/luau](https://github.com/luau-lang/luau)
 
-Have a suggestion or need help? Join the [Discord server](https://discord.gg/FJcJMuze7S).
+---
 
-## Security
-
-> **This server allows arbitrary code execution.** Only use with AI clients you trust. Port `16384` has no authentication — **never expose it to the internet.** For cross-machine setups, use a local network, VPN, or SSH tunnel. See [Advanced](docs/advanced.md) for details.
-
-## License
-
-[MIT](LICENSE)
+<sub>not affiliated with Roblox Corporation. for research and learning. use responsibly.</sub>

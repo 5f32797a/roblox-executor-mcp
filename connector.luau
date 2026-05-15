@@ -65,49 +65,50 @@ end
 local LuaEncode = loadstring(game:HttpGet("https://raw.githubusercontent.com/chadhyatt/LuaEncode/refs/heads/master/src/LuaEncode.lua"))()
 local cloneref = cloneref or function(x) return x end
 
-local KonstantDecompile = CreateDecompileFunction("Konstant", { Endpoint = "http://api.plusgiant5.com/konstant/decompile" })
-local MedalDecompile = CreateDecompileFunction("Medal", {
-    Endpoint = "https://medal.upio.dev/decompile",
-    EncodingCallback = base64_encode,
-    FailedRequestCallback = function(_, path)
-        return KonstantDecompile(path)
-    end
-})
+-- Capture Delta's native decompile (last-resort fallback) before we shadow the global.
+local NativeDecompile = decompile
 
-local LuaExpertLastCall = 0
-local LuaExpertDecompile = function(scriptPath: Script | ModuleScript | LocalScript): string
+-- All decompile logic now lives server-side at /api/decompile.
+-- Server handles: SHA384 cache (instant on dupes), GitHub mirror redirect for CoreScripts,
+-- parallel race of lua.expert + medal + konstant. We just ship bytecode up.
+local function ServerSideDecompile(scriptPath: Script | ModuleScript | LocalScript): string
     local okBytecode, bytecode = pcall(getscriptbytecode, scriptPath)
     if not okBytecode then
         return `-- Failed to get script bytecode, error:\n\n--[[\n{bytecode}\n--]]`
     end
 
-    -- Rate limit: lua.expert requires ~120ms between requests
-    local elapsed = os.clock() - LuaExpertLastCall
-    if elapsed < 0.12 then
-        task.wait(0.12 - elapsed)
-    end
-
+    local okPath, fullPath = pcall(function() return scriptPath:GetFullName() end)
     local okRequest, httpResult = pcall(request, {
-        Url = "https://api.lua.expert/decompile",
+        Url = "http://" .. BridgeURL .. "/api/decompile",
         Method = "POST",
-        Headers = {
-            ["Content-Type"] = "application/json"
-        },
+        Headers = { ["Content-Type"] = "application/json" },
         Body = game:GetService("HttpService"):JSONEncode({
-            script = base64_encode(bytecode)
+            bytecodeBase64 = base64_encode(bytecode),
+            scriptPath = okPath and fullPath or nil,
         }),
     })
 
-    LuaExpertLastCall = os.clock()
-
-    if not okRequest or httpResult.StatusCode ~= 200 then
-        return MedalDecompile(scriptPath)
+    if okRequest and httpResult.StatusCode == 200 then
+        local okJson, payload = pcall(function()
+            return game:GetService("HttpService"):JSONDecode(httpResult.Body)
+        end)
+        if okJson and payload and payload.source and payload.provider ~= "none" then
+            return `-- Provider: {payload.provider} | {payload.durationMs}ms | hash:{string.sub(payload.hash, 1, 12)}\n{payload.source}`
+        end
     end
 
-    return `-- Decompiled with lua.expert\n{httpResult.Body}`
+    -- Last resort: native Delta decompile (captured before we shadowed the global)
+    if typeof(NativeDecompile) == "function" then
+        local okDecomp, native = pcall(NativeDecompile, scriptPath)
+        if okDecomp and type(native) == "string" then
+            return `-- Decompiled with Delta native (server pipeline failed)\n{native}`
+        end
+    end
+
+    return `-- All decompile paths failed for {okPath and fullPath or "unknown"}`
 end
 
-local decompile = decompile or LuaExpertDecompile
+local decompile = ServerSideDecompile
 local getnilinstances = getnilinstances or function() return {} end
 local getscriptbytecode = getscriptbytecode or function(x) error("Unable to get script bytecode.") end
 

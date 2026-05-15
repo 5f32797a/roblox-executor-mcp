@@ -25,6 +25,7 @@ import registerClickButton from "./impl/gui/click-button.js";
 
 import registerScreenshotWindow from "./impl/windows/screenshot-window.js";
 import registerListRobloxWindows from "./impl/windows/list-roblox-windows.js";
+import registerDumpVisibleUi from "./impl/inspection/dump-visible-ui.js";
 
 export function registerAllTools(server: McpServer): void {
   registerSetActiveClient(server);
@@ -54,4 +55,5 @@ export function registerAllTools(server: McpServer): void {
 
   registerScreenshotWindow(server);
   registerListRobloxWindows(server);
+  registerDumpVisibleUi(server);
 }
