@@ -1,7 +1,8 @@
 -- MCP Connector UI
--- v3.0.0 ui surface for: notpoiu/roblox-executor-mcp (DexCodeSX fork)
--- handles: bridge url storage, version check vs server, platform aware update msg,
--- settings drawer (websocket / decomp toggles), live event log, animated open/close
+-- v3.0.0
+-- handles: bridge url storage, version + platform check against server,
+-- settings drawer (websocket / decomp toggles), live event log, animated open/close.
+-- icons are rbxassetid (Lucide pack).
 
 local CONNECTOR_VERSION = "3.0.0"
 local CONNECTOR_LOADER  = "https://raw.githubusercontent.com/DexCodeSX/roblox-executor-mcp/refs/heads/main/connector.luau"
@@ -10,6 +11,40 @@ local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
 local RunService = game:GetService("RunService")
 local HttpService = game:GetService("HttpService")
+
+-- ====== icons (Lucide rbxasset ids) ======
+local IC = {
+    logo      = "rbxassetid://130551565616516", -- zap (clean lightning, brand mark)
+    link      = "rbxassetid://131607023382430", -- link
+    plug      = "rbxassetid://99782373064495",  -- plug
+    plugZap   = "rbxassetid://74506269884055",  -- plug-zap
+    settings  = "rbxassetid://80758916183665",  -- settings
+    close     = "rbxassetid://110786993356448", -- x
+    clear     = "rbxassetid://110786993356448", -- x
+    check     = "rbxassetid://93898873302694",  -- check
+    chevronUp = "rbxassetid://122444883127455", -- chevron-up
+    chevronDn = "rbxassetid://134243273101015", -- chevron-down
+    chevronR  = "rbxassetid://92473583511724",  -- chevron-right
+    info      = "rbxassetid://124560466474914", -- info
+    alert     = "rbxassetid://83898160590116",  -- circle-alert
+    ok        = "rbxassetid://85262178816537",  -- circle-check
+    err       = "rbxassetid://76821953846248",  -- circle-x
+    wifi      = "rbxassetid://104669375183960", -- wifi
+    wifiOff   = "rbxassetid://74113634330106",  -- wifi-off
+    server    = "rbxassetid://92188766517878",  -- server
+    cable     = "rbxassetid://128449944504901", -- cable
+    signal    = "rbxassetid://78424889355261",  -- signal
+    globe     = "rbxassetid://114238209622913", -- globe
+    terminal  = "rbxassetid://106783148545356", -- terminal
+    laptop    = "rbxassetid://111387063244975", -- laptop
+    monitor   = "rbxassetid://72664649203050",  -- monitor
+    phone     = "rbxassetid://96623008834511",  -- smartphone
+    refresh   = "rbxassetid://138133190015277", -- refresh-cw
+    loader    = "rbxassetid://116535712789945", -- loader-circle
+    gauge     = "rbxassetid://110273524101447", -- gauge
+    sparkles  = "rbxassetid://138635884129147", -- sparkles
+    activity  = "rbxassetid://94212016861936",  -- activity
+}
 
 -- ====== storage ======
 local STORAGE_KEY  = "mcp_bridge_url.txt"
@@ -25,9 +60,9 @@ local function loadURL()
 end
 
 local defaultSettings = {
-    disableWebSocket = true,            -- http is steadier on mobile / ngrok
-    disableInitialDecomp = true,        -- start mapping on first /grep call instead of boot
-    autoConnect = true,                 -- try the saved url automatically
+    disableWebSocket = true,
+    disableInitialDecomp = true,
+    autoConnect = true,
 }
 
 local function loadSettings()
@@ -49,21 +84,38 @@ end
 
 local settings = loadSettings()
 
--- ====== platform detection from delta ======
-local function detectPlatform()
-    -- delta runs on android, but executor api may sniff host. cheap guess via getexecutorname
-    -- or device os. we just hand it to the server, server makes the suggestion text.
-    local exec = (identifyexecutor and identifyexecutor()) or "unknown"
-    local plat = "termux"
-    -- best signal: UserInputService.TouchEnabled + KeyboardEnabled
-    local UIS = UserInputService
-    if UIS.TouchEnabled and not UIS.KeyboardEnabled then plat = "termux"
-    elseif UIS.KeyboardEnabled and not UIS.TouchEnabled then plat = "linux"
-    else plat = "linux" end
-    return plat, exec
+-- ====== auto detect executor + device ======
+local function detectExecutor()
+    -- ask the executor for its own name, never assume one
+    if identifyexecutor then
+        local ok, n, ver = pcall(identifyexecutor)
+        if ok and n and n ~= "" then
+            return ver and (n .. " " .. ver) or n
+        end
+    end
+    if getexecutorname then
+        local ok, n = pcall(getexecutorname)
+        if ok and n then return n end
+    end
+    return "unknown executor"
 end
 
-local platformGuess, execName = detectPlatform()
+local function detectDevice()
+    -- client side device shape. server has the real host OS, this is the player's box.
+    local UIS = UserInputService
+    if UIS.TouchEnabled and not UIS.KeyboardEnabled then
+        return "mobile", IC.phone
+    elseif UIS.GamepadEnabled and not UIS.KeyboardEnabled then
+        return "console", IC.monitor
+    end
+    return "desktop", IC.laptop
+end
+
+local execName = detectExecutor()
+local deviceKind, deviceIcon = detectDevice()
+
+-- server side host info comes from /api/version. start unknown, fill in on probe.
+local serverHost = nil
 
 -- ====== net helpers ======
 local function tryRequest(url, method, body, headers)
@@ -78,7 +130,6 @@ local function tryRequest(url, method, body, headers)
 end
 
 local function checkBridgeOnline(url)
-    -- bridge gives 200 on /, 426 if hit with no Upgrade. either is a live signal.
     local hosts = { "http://" .. url, "https://" .. url }
     for _, h in hosts do
         local r = tryRequest(h, "GET")
@@ -90,8 +141,8 @@ local function checkBridgeOnline(url)
 end
 
 local function queryVersion(base)
-    -- base already has scheme. add the version compare params
-    local q = "/api/version?connector=" .. CONNECTOR_VERSION .. "&platform=" .. platformGuess
+    -- platform left blank, let the server tell us where it lives instead of asserting
+    local q = "/api/version?connector=" .. CONNECTOR_VERSION
     local r = tryRequest(base .. q, "GET")
     if not r or r.StatusCode ~= 200 then return nil end
     local ok, parsed = pcall(function() return HttpService:JSONDecode(r.Body) end)
@@ -119,24 +170,40 @@ if gethui then pcall(function() ScreenGui.Parent = gethui() parented = true end)
 if not parented then pcall(function() ScreenGui.Parent = game:GetService("CoreGui") parented = true end) end
 if not parented then ScreenGui.Parent = game.Players.LocalPlayer:WaitForChild("PlayerGui") end
 
--- shared palette
+-- ====== palette ======
 local C = {
-    bg       = Color3.fromRGB(8, 8, 12),
-    bgGlass  = Color3.fromRGB(18, 18, 26),
-    card     = Color3.fromRGB(22, 22, 32),
-    cardAlt  = Color3.fromRGB(28, 28, 40),
-    line     = Color3.fromRGB(60, 60, 90),
+    bg       = Color3.fromRGB(10, 10, 14),
+    bgGlass  = Color3.fromRGB(16, 16, 22),
+    card     = Color3.fromRGB(20, 20, 28),
+    cardAlt  = Color3.fromRGB(26, 26, 36),
+    cardHi   = Color3.fromRGB(32, 32, 44),
+    line     = Color3.fromRGB(50, 50, 72),
+    lineHi   = Color3.fromRGB(80, 80, 110),
     accent   = Color3.fromRGB(130, 100, 255),
     accent2  = Color3.fromRGB(80, 200, 255),
-    text     = Color3.fromRGB(232, 232, 245),
-    textDim  = Color3.fromRGB(140, 140, 165),
-    textMute = Color3.fromRGB(85, 85, 110),
+    text     = Color3.fromRGB(235, 235, 245),
+    textDim  = Color3.fromRGB(145, 145, 170),
+    textMute = Color3.fromRGB(90, 90, 115),
     ok       = Color3.fromRGB(80, 220, 130),
     warn     = Color3.fromRGB(255, 180, 60),
     err      = Color3.fromRGB(255, 90, 100),
+    white    = Color3.fromRGB(255, 255, 255),
 }
 
--- ====== overlay with animated orbs ======
+-- ====== icon helper ======
+local function ic(parent, id, sizePx, color, posUDim2)
+    local img = Instance.new("ImageLabel")
+    img.BackgroundTransparency = 1
+    img.Image = id
+    img.ImageColor3 = color or C.text
+    img.Size = UDim2.fromOffset(sizePx, sizePx)
+    if posUDim2 then img.Position = posUDim2 end
+    img.ZIndex = (parent.ZIndex or 1) + 1
+    img.Parent = parent
+    return img
+end
+
+-- ====== overlay with drifting orbs ======
 local Overlay = Instance.new("Frame")
 Overlay.Name = "Overlay"
 Overlay.Size = UDim2.fromScale(1, 1)
@@ -145,12 +212,11 @@ Overlay.BackgroundTransparency = 1
 Overlay.BorderSizePixel = 0
 Overlay.Parent = ScreenGui
 
--- two soft gradient orbs that drift around behind the window
 local function makeOrb(color, sizePx, parent)
     local f = Instance.new("Frame")
     f.Size = UDim2.fromOffset(sizePx, sizePx)
     f.BackgroundColor3 = color
-    f.BackgroundTransparency = 0.75
+    f.BackgroundTransparency = 0.78
     f.BorderSizePixel = 0
     f.Parent = parent
     Instance.new("UICorner", f).CornerRadius = UDim.new(1, 0)
@@ -162,13 +228,13 @@ local function makeOrb(color, sizePx, parent)
     return f
 end
 
-local orb1 = makeOrb(C.accent, 360, Overlay)
-local orb2 = makeOrb(C.accent2, 280, Overlay)
+local orb1 = makeOrb(C.accent, 380, Overlay)
+local orb2 = makeOrb(C.accent2, 300, Overlay)
 orb1.Position = UDim2.new(0.3, 0, 0.2, 0)
 orb2.Position = UDim2.new(0.7, 0, 0.7, 0)
 
 -- ====== main window ======
-local WIDTH, HEIGHT = 400, 360
+local WIDTH, HEIGHT = 420, 380
 local Main = Instance.new("Frame")
 Main.Name = "Main"
 Main.Size = UDim2.fromOffset(WIDTH, HEIGHT)
@@ -178,23 +244,22 @@ Main.BorderSizePixel = 0
 Main.ClipsDescendants = true
 Main.Parent = ScreenGui
 
-Instance.new("UICorner", Main).CornerRadius = UDim.new(0, 16)
+Instance.new("UICorner", Main).CornerRadius = UDim.new(0, 18)
 
 local MainStroke = Instance.new("UIStroke", Main)
-MainStroke.Color = C.line
+MainStroke.Color = C.lineHi
 MainStroke.Thickness = 1
-MainStroke.Transparency = 0.5
+MainStroke.Transparency = 0.55
 
--- glass layer
 local Glass = Instance.new("Frame")
 Glass.Size = UDim2.fromScale(1, 1)
 Glass.BackgroundColor3 = C.bgGlass
-Glass.BackgroundTransparency = 0.15
+Glass.BackgroundTransparency = 0.1
 Glass.BorderSizePixel = 0
 Glass.Parent = Main
-Instance.new("UICorner", Glass).CornerRadius = UDim.new(0, 16)
+Instance.new("UICorner", Glass).CornerRadius = UDim.new(0, 18)
 
--- top accent gradient line
+-- thin gradient hairline at the top
 local Accent = Instance.new("Frame")
 Accent.Size = UDim2.new(1, 0, 0, 2)
 Accent.BackgroundColor3 = C.accent
@@ -210,40 +275,31 @@ AccentGrad.Color = ColorSequence.new({
 
 -- ====== header ======
 local Header = Instance.new("Frame")
-Header.Size = UDim2.new(1, 0, 0, 56)
+Header.Size = UDim2.new(1, 0, 0, 60)
 Header.BackgroundTransparency = 1
 Header.ZIndex = 3
 Header.Parent = Main
 
--- logo
+-- logo tile
 local Logo = Instance.new("Frame")
-Logo.Size = UDim2.fromOffset(28, 28)
-Logo.Position = UDim2.new(0, 18, 0.5, -14)
+Logo.Size = UDim2.fromOffset(32, 32)
+Logo.Position = UDim2.new(0, 18, 0.5, -16)
 Logo.BackgroundColor3 = C.accent
 Logo.BorderSizePixel = 0
 Logo.ZIndex = 4
 Logo.Parent = Header
-Instance.new("UICorner", Logo).CornerRadius = UDim.new(0, 9)
+Instance.new("UICorner", Logo).CornerRadius = UDim.new(0, 10)
 local LogoGrad = Instance.new("UIGradient", Logo)
 LogoGrad.Color = ColorSequence.new({
     ColorSequenceKeypoint.new(0, C.accent),
     ColorSequenceKeypoint.new(1, C.accent2),
 })
 LogoGrad.Rotation = 135
-
-local LogoMark = Instance.new("TextLabel")
-LogoMark.Size = UDim2.fromScale(1, 1)
-LogoMark.BackgroundTransparency = 1
-LogoMark.Text = "M"
-LogoMark.Font = Enum.Font.GothamBlack
-LogoMark.TextSize = 16
-LogoMark.TextColor3 = Color3.fromRGB(255, 255, 255)
-LogoMark.ZIndex = 5
-LogoMark.Parent = Logo
+ic(Logo, IC.logo, 18, C.white, UDim2.new(0.5, -9, 0.5, -9))
 
 local Title = Instance.new("TextLabel")
 Title.Size = UDim2.new(1, -200, 0, 18)
-Title.Position = UDim2.new(0, 56, 0, 12)
+Title.Position = UDim2.new(0, 60, 0, 12)
 Title.BackgroundTransparency = 1
 Title.Text = "MCP Connector"
 Title.TextColor3 = C.text
@@ -255,9 +311,9 @@ Title.Parent = Header
 
 local Sub = Instance.new("TextLabel")
 Sub.Size = UDim2.new(1, -200, 0, 14)
-Sub.Position = UDim2.new(0, 56, 0, 30)
+Sub.Position = UDim2.new(0, 60, 0, 32)
 Sub.BackgroundTransparency = 1
-Sub.Text = "Roblox Executor Bridge"
+Sub.Text = "Roblox executor bridge"
 Sub.TextColor3 = C.textDim
 Sub.TextSize = 11
 Sub.Font = Enum.Font.Gotham
@@ -265,17 +321,12 @@ Sub.TextXAlignment = Enum.TextXAlignment.Left
 Sub.ZIndex = 4
 Sub.Parent = Header
 
--- version pill (right side of header). starts neutral, recolors after version check
-local VersionPill = Instance.new("TextButton")
-VersionPill.Size = UDim2.fromOffset(70, 22)
-VersionPill.Position = UDim2.new(1, -120, 0.5, -11)
+-- version pill (right side). starts neutral, recolors after probe
+local VersionPill = Instance.new("Frame")
+VersionPill.Size = UDim2.fromOffset(86, 24)
+VersionPill.Position = UDim2.new(1, -160, 0.5, -12)
 VersionPill.BackgroundColor3 = C.cardAlt
-VersionPill.Text = "v" .. CONNECTOR_VERSION
-VersionPill.TextColor3 = C.textDim
-VersionPill.TextSize = 11
-VersionPill.Font = Enum.Font.GothamMedium
 VersionPill.BorderSizePixel = 0
-VersionPill.AutoButtonColor = false
 VersionPill.ZIndex = 5
 VersionPill.Parent = Header
 Instance.new("UICorner", VersionPill).CornerRadius = UDim.new(1, 0)
@@ -284,40 +335,52 @@ VersionStroke.Color = C.line
 VersionStroke.Thickness = 1
 VersionStroke.Transparency = 0.4
 
--- settings cog
-local function makeIconButton(name, glyph, posX)
+local VPIcon = ic(VersionPill, IC.sparkles, 12, C.textDim, UDim2.new(0, 9, 0.5, -6))
+local VPLabel = Instance.new("TextLabel")
+VPLabel.Size = UDim2.new(1, -28, 1, 0)
+VPLabel.Position = UDim2.new(0, 26, 0, 0)
+VPLabel.BackgroundTransparency = 1
+VPLabel.Text = "v" .. CONNECTOR_VERSION
+VPLabel.TextColor3 = C.textDim
+VPLabel.TextSize = 11
+VPLabel.Font = Enum.Font.GothamMedium
+VPLabel.TextXAlignment = Enum.TextXAlignment.Left
+VPLabel.ZIndex = 6
+VPLabel.Parent = VersionPill
+
+-- icon button factory
+local function makeIconButton(name, iconId, posX, accent)
     local b = Instance.new("TextButton")
     b.Name = name
-    b.Size = UDim2.fromOffset(28, 28)
-    b.Position = UDim2.new(1, posX, 0.5, -14)
+    b.Size = UDim2.fromOffset(30, 30)
+    b.Position = UDim2.new(1, posX, 0.5, -15)
     b.BackgroundColor3 = C.cardAlt
-    b.BackgroundTransparency = 0.4
-    b.Text = glyph
-    b.TextColor3 = C.textDim
-    b.TextSize = 14
-    b.Font = Enum.Font.GothamBold
-    b.BorderSizePixel = 0
+    b.BackgroundTransparency = 0.35
+    b.Text = ""
     b.AutoButtonColor = false
+    b.BorderSizePixel = 0
     b.ZIndex = 5
     b.Parent = Header
-    Instance.new("UICorner", b).CornerRadius = UDim.new(0, 8)
+    Instance.new("UICorner", b).CornerRadius = UDim.new(0, 9)
+    local img = ic(b, iconId, 16, accent or C.textDim, UDim2.new(0.5, -8, 0.5, -8))
     b.MouseEnter:Connect(function()
-        TweenService:Create(b, TweenInfo.new(0.12), {BackgroundTransparency = 0, TextColor3 = C.text}):Play()
+        TweenService:Create(b, TweenInfo.new(0.12), {BackgroundTransparency = 0}):Play()
+        TweenService:Create(img, TweenInfo.new(0.12), {ImageColor3 = accent or C.text}):Play()
     end)
     b.MouseLeave:Connect(function()
-        TweenService:Create(b, TweenInfo.new(0.12), {BackgroundTransparency = 0.4, TextColor3 = C.textDim}):Play()
+        TweenService:Create(b, TweenInfo.new(0.12), {BackgroundTransparency = 0.35}):Play()
+        TweenService:Create(img, TweenInfo.new(0.12), {ImageColor3 = accent or C.textDim}):Play()
     end)
-    return b
+    return b, img
 end
 
-local SettingsBtn = makeIconButton("Settings", "⚙", -44)
-local CloseBtn = makeIconButton("Close", "✕", -14)
-CloseBtn.TextColor3 = Color3.fromRGB(255, 130, 130)
+local SettingsBtn = makeIconButton("Settings", IC.settings, -64)
+local CloseBtn = makeIconButton("Close", IC.close, -28, Color3.fromRGB(255, 130, 130))
 
--- ====== content (page stack) ======
+-- ====== content ======
 local Content = Instance.new("Frame")
-Content.Size = UDim2.new(1, -36, 1, -72)
-Content.Position = UDim2.new(0, 18, 0, 60)
+Content.Size = UDim2.new(1, -36, 1, -76)
+Content.Position = UDim2.new(0, 18, 0, 64)
 Content.BackgroundTransparency = 1
 Content.ClipsDescendants = true
 Content.ZIndex = 3
@@ -330,34 +393,48 @@ PageMain.BackgroundTransparency = 1
 PageMain.ZIndex = 3
 PageMain.Parent = Content
 
--- url label
-local URLLabel = Instance.new("TextLabel")
-URLLabel.Size = UDim2.new(1, 0, 0, 14)
-URLLabel.Position = UDim2.new(0, 0, 0, 0)
-URLLabel.BackgroundTransparency = 1
-URLLabel.Text = "BRIDGE URL"
-URLLabel.TextColor3 = C.accent
-URLLabel.TextSize = 10
-URLLabel.Font = Enum.Font.GothamBold
-URLLabel.TextXAlignment = Enum.TextXAlignment.Left
-URLLabel.ZIndex = 4
-URLLabel.Parent = PageMain
+-- section label helper
+local function sectionLabel(parent, iconId, text, y)
+    local row = Instance.new("Frame")
+    row.Size = UDim2.new(1, 0, 0, 14)
+    row.Position = UDim2.new(0, 0, 0, y)
+    row.BackgroundTransparency = 1
+    row.ZIndex = 4
+    row.Parent = parent
+    ic(row, iconId, 11, C.accent, UDim2.new(0, 0, 0.5, -6))
+    local l = Instance.new("TextLabel")
+    l.Size = UDim2.new(1, -18, 1, 0)
+    l.Position = UDim2.new(0, 16, 0, 0)
+    l.BackgroundTransparency = 1
+    l.Text = string.upper(text)
+    l.TextColor3 = C.accent
+    l.TextSize = 10
+    l.Font = Enum.Font.GothamBold
+    l.TextXAlignment = Enum.TextXAlignment.Left
+    l.ZIndex = 5
+    l.Parent = row
+    return row
+end
+
+sectionLabel(PageMain, IC.link, "Bridge URL", 0)
 
 local InputBox = Instance.new("Frame")
 InputBox.Size = UDim2.new(1, 0, 0, 44)
-InputBox.Position = UDim2.new(0, 0, 0, 20)
+InputBox.Position = UDim2.new(0, 0, 0, 22)
 InputBox.BackgroundColor3 = C.card
 InputBox.BorderSizePixel = 0
 InputBox.ZIndex = 4
 InputBox.Parent = PageMain
-Instance.new("UICorner", InputBox).CornerRadius = UDim.new(0, 10)
+Instance.new("UICorner", InputBox).CornerRadius = UDim.new(0, 12)
 local InputStroke = Instance.new("UIStroke", InputBox)
 InputStroke.Color = C.line
 InputStroke.Thickness = 1
 
+ic(InputBox, IC.globe, 14, C.textMute, UDim2.new(0, 14, 0.5, -7))
+
 local TextInput = Instance.new("TextBox")
-TextInput.Size = UDim2.new(1, -52, 1, 0)
-TextInput.Position = UDim2.new(0, 14, 0, 0)
+TextInput.Size = UDim2.new(1, -78, 1, 0)
+TextInput.Position = UDim2.new(0, 36, 0, 0)
 TextInput.BackgroundTransparency = 1
 TextInput.Text = loadURL()
 TextInput.PlaceholderText = "your-tunnel.trycloudflare.com"
@@ -370,20 +447,24 @@ TextInput.ClearTextOnFocus = false
 TextInput.ZIndex = 5
 TextInput.Parent = InputBox
 
--- paste/clear button in input
 local ClearBtn = Instance.new("TextButton")
 ClearBtn.Size = UDim2.fromOffset(28, 28)
 ClearBtn.Position = UDim2.new(1, -36, 0.5, -14)
 ClearBtn.BackgroundColor3 = C.cardAlt
-ClearBtn.Text = "✕"
-ClearBtn.TextColor3 = C.textDim
-ClearBtn.TextSize = 11
-ClearBtn.Font = Enum.Font.GothamBold
+ClearBtn.BackgroundTransparency = 0.3
+ClearBtn.Text = ""
 ClearBtn.BorderSizePixel = 0
 ClearBtn.AutoButtonColor = false
 ClearBtn.ZIndex = 6
 ClearBtn.Parent = InputBox
-Instance.new("UICorner", ClearBtn).CornerRadius = UDim.new(0, 7)
+Instance.new("UICorner", ClearBtn).CornerRadius = UDim.new(0, 8)
+local clearIcon = ic(ClearBtn, IC.clear, 12, C.textDim, UDim2.new(0.5, -6, 0.5, -6))
+ClearBtn.MouseEnter:Connect(function()
+    TweenService:Create(clearIcon, TweenInfo.new(0.1), {ImageColor3 = C.err}):Play()
+end)
+ClearBtn.MouseLeave:Connect(function()
+    TweenService:Create(clearIcon, TweenInfo.new(0.1), {ImageColor3 = C.textDim}):Play()
+end)
 ClearBtn.MouseButton1Click:Connect(function()
     TextInput.Text = ""
     saveURL("")
@@ -397,39 +478,32 @@ TextInput.FocusLost:Connect(function()
     saveURL(TextInput.Text)
 end)
 
--- ====== status row + version badge ======
+-- ====== status row ======
 local StatusRow = Instance.new("Frame")
-StatusRow.Size = UDim2.new(1, 0, 0, 36)
-StatusRow.Position = UDim2.new(0, 0, 0, 76)
+StatusRow.Size = UDim2.new(1, 0, 0, 38)
+StatusRow.Position = UDim2.new(0, 0, 0, 78)
 StatusRow.BackgroundColor3 = C.card
 StatusRow.BorderSizePixel = 0
 StatusRow.ZIndex = 4
 StatusRow.Parent = PageMain
-Instance.new("UICorner", StatusRow).CornerRadius = UDim.new(0, 10)
+Instance.new("UICorner", StatusRow).CornerRadius = UDim.new(0, 12)
 
-local StatusDot = Instance.new("Frame")
-StatusDot.Size = UDim2.fromOffset(8, 8)
-StatusDot.Position = UDim2.new(0, 14, 0.5, -4)
-StatusDot.BackgroundColor3 = C.textMute
-StatusDot.BorderSizePixel = 0
-StatusDot.ZIndex = 5
-StatusDot.Parent = StatusRow
-Instance.new("UICorner", StatusDot).CornerRadius = UDim.new(1, 0)
+local StatusIcon = ic(StatusRow, IC.wifiOff, 14, C.textMute, UDim2.new(0, 14, 0.5, -7))
 
--- a glow halo around the dot
+-- soft glow halo behind icon
 local DotGlow = Instance.new("Frame")
-DotGlow.Size = UDim2.fromOffset(20, 20)
-DotGlow.Position = UDim2.new(0, 8, 0.5, -10)
+DotGlow.Size = UDim2.fromOffset(24, 24)
+DotGlow.Position = UDim2.new(0, 9, 0.5, -12)
 DotGlow.BackgroundColor3 = C.textMute
-DotGlow.BackgroundTransparency = 0.85
+DotGlow.BackgroundTransparency = 0.92
 DotGlow.BorderSizePixel = 0
-DotGlow.ZIndex = 4
+DotGlow.ZIndex = 3
 DotGlow.Parent = StatusRow
 Instance.new("UICorner", DotGlow).CornerRadius = UDim.new(1, 0)
 
 local StatusText = Instance.new("TextLabel")
-StatusText.Size = UDim2.new(1, -36, 1, 0)
-StatusText.Position = UDim2.new(0, 32, 0, 0)
+StatusText.Size = UDim2.new(1, -40, 1, 0)
+StatusText.Position = UDim2.new(0, 36, 0, 0)
 StatusText.BackgroundTransparency = 1
 StatusText.Text = "Not connected"
 StatusText.TextColor3 = C.textDim
@@ -441,12 +515,11 @@ StatusText.Parent = StatusRow
 
 local pulseConn
 local function setStatus(state, msg)
-    local colors = {
-        online = C.ok, offline = C.err, pending = C.warn,
-        idle = C.textMute, blocked = C.err,
-    }
-    local c = colors[state] or C.textMute
-    TweenService:Create(StatusDot, TweenInfo.new(0.2), {BackgroundColor3 = c}):Play()
+    local cmap = { online = C.ok, offline = C.err, pending = C.warn, idle = C.textMute, blocked = C.err }
+    local icmap = { online = IC.wifi, offline = IC.wifiOff, pending = IC.loader, idle = IC.wifiOff, blocked = IC.err }
+    local c = cmap[state] or C.textMute
+    StatusIcon.Image = icmap[state] or IC.wifiOff
+    TweenService:Create(StatusIcon, TweenInfo.new(0.2), {ImageColor3 = c}):Play()
     TweenService:Create(DotGlow, TweenInfo.new(0.2), {BackgroundColor3 = c, BackgroundTransparency = 0.85}):Play()
     StatusText.Text = msg or state
 
@@ -455,29 +528,27 @@ local function setStatus(state, msg)
         pulseConn = RunService.Heartbeat:Connect(function()
             if not DotGlow.Parent then pulseConn:Disconnect() return end
             local t = (tick() * 1.6) % 1
-            DotGlow.Size = UDim2.fromOffset(20 + t * 14, 20 + t * 14)
-            DotGlow.Position = UDim2.new(0, 8 - t * 7, 0.5, -10 - t * 7)
-            DotGlow.BackgroundTransparency = 0.55 + t * 0.45
+            DotGlow.Size = UDim2.fromOffset(24 + t * 14, 24 + t * 14)
+            DotGlow.Position = UDim2.new(0, 9 - t * 7, 0.5, -12 - t * 7)
+            DotGlow.BackgroundTransparency = 0.6 + t * 0.4
         end)
+    elseif state == "pending" then
+        -- spin the loader icon
+        pulseConn = RunService.Heartbeat:Connect(function()
+            if not StatusIcon.Parent then pulseConn:Disconnect() return end
+            StatusIcon.Rotation = (StatusIcon.Rotation + 4) % 360
+        end)
+    else
+        StatusIcon.Rotation = 0
     end
 end
 
--- ====== live log strip ======
-local LogLabel = Instance.new("TextLabel")
-LogLabel.Size = UDim2.new(1, 0, 0, 14)
-LogLabel.Position = UDim2.new(0, 0, 0, 124)
-LogLabel.BackgroundTransparency = 1
-LogLabel.Text = "ACTIVITY"
-LogLabel.TextColor3 = C.accent
-LogLabel.TextSize = 10
-LogLabel.Font = Enum.Font.GothamBold
-LogLabel.TextXAlignment = Enum.TextXAlignment.Left
-LogLabel.ZIndex = 4
-LogLabel.Parent = PageMain
+-- ====== log strip ======
+sectionLabel(PageMain, IC.activity, "Activity", 128)
 
 local LogBox = Instance.new("ScrollingFrame")
-LogBox.Size = UDim2.new(1, 0, 0, 64)
-LogBox.Position = UDim2.new(0, 0, 0, 144)
+LogBox.Size = UDim2.new(1, 0, 0, 66)
+LogBox.Position = UDim2.new(0, 0, 0, 150)
 LogBox.BackgroundColor3 = C.card
 LogBox.BorderSizePixel = 0
 LogBox.ScrollBarThickness = 2
@@ -486,7 +557,7 @@ LogBox.CanvasSize = UDim2.new(0, 0, 0, 0)
 LogBox.AutomaticCanvasSize = Enum.AutomaticSize.Y
 LogBox.ZIndex = 4
 LogBox.Parent = PageMain
-Instance.new("UICorner", LogBox).CornerRadius = UDim.new(0, 10)
+Instance.new("UICorner", LogBox).CornerRadius = UDim.new(0, 12)
 local LogList = Instance.new("UIListLayout", LogBox)
 LogList.SortOrder = Enum.SortOrder.LayoutOrder
 LogList.Padding = UDim.new(0, 2)
@@ -520,7 +591,7 @@ end
 -- ====== connect button ======
 local ConnectBtn = Instance.new("TextButton")
 ConnectBtn.Size = UDim2.new(1, 0, 0, 46)
-ConnectBtn.Position = UDim2.new(0, 0, 0, 220)
+ConnectBtn.Position = UDim2.new(0, 0, 0, 230)
 ConnectBtn.BackgroundColor3 = C.accent
 ConnectBtn.Text = ""
 ConnectBtn.BorderSizePixel = 0
@@ -536,90 +607,117 @@ BtnGrad.Color = ColorSequence.new({
 })
 BtnGrad.Rotation = 30
 
+-- inner row for icon + label
+local BtnInner = Instance.new("Frame")
+BtnInner.Size = UDim2.fromScale(1, 1)
+BtnInner.BackgroundTransparency = 1
+BtnInner.ZIndex = 5
+BtnInner.Parent = ConnectBtn
+
+local BtnIcon = ic(BtnInner, IC.plugZap, 16, C.white)
 local BtnLabel = Instance.new("TextLabel")
-BtnLabel.Size = UDim2.fromScale(1, 1)
 BtnLabel.BackgroundTransparency = 1
 BtnLabel.Text = "Connect"
-BtnLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+BtnLabel.TextColor3 = C.white
 BtnLabel.TextSize = 14
 BtnLabel.Font = Enum.Font.GothamBold
-BtnLabel.ZIndex = 5
-BtnLabel.Parent = ConnectBtn
+BtnLabel.ZIndex = 6
+BtnLabel.Parent = BtnInner
 
--- ripple on tap
+-- center icon + label as a pair
+local function layoutBtn()
+    local labelW = math.ceil(BtnLabel.TextBounds.X) + 0
+    if labelW < 1 then labelW = 60 end
+    local total = 16 + 10 + labelW
+    local startX = math.floor((BtnInner.AbsoluteSize.X - total) / 2)
+    BtnIcon.Position = UDim2.new(0, startX, 0.5, -8)
+    BtnLabel.Size = UDim2.fromOffset(labelW + 4, 18)
+    BtnLabel.Position = UDim2.new(0, startX + 16 + 10, 0.5, -9)
+    BtnLabel.TextXAlignment = Enum.TextXAlignment.Left
+end
+BtnInner:GetPropertyChangedSignal("AbsoluteSize"):Connect(layoutBtn)
+BtnLabel:GetPropertyChangedSignal("Text"):Connect(layoutBtn)
+task.defer(layoutBtn)
+
 local function ripple(parent, x, y)
     local r = Instance.new("Frame")
     r.Size = UDim2.fromOffset(0, 0)
     r.Position = UDim2.new(0, x - parent.AbsolutePosition.X, 0, y - parent.AbsolutePosition.Y)
     r.AnchorPoint = Vector2.new(0.5, 0.5)
-    r.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
-    r.BackgroundTransparency = 0.5
+    r.BackgroundColor3 = C.white
+    r.BackgroundTransparency = 0.55
     r.BorderSizePixel = 0
-    r.ZIndex = 6
+    r.ZIndex = 7
     r.Parent = parent
     Instance.new("UICorner", r).CornerRadius = UDim.new(1, 0)
     TweenService:Create(r, TweenInfo.new(0.5, Enum.EasingStyle.Quad), {
-        Size = UDim2.fromOffset(400, 400),
+        Size = UDim2.fromOffset(420, 420),
         BackgroundTransparency = 1,
     }):Play()
     task.delay(0.5, function() r:Destroy() end)
 end
 
 ConnectBtn.MouseEnter:Connect(function()
-    TweenService:Create(ConnectBtn, TweenInfo.new(0.15), {Size = UDim2.new(1, 0, 0, 48), Position = UDim2.new(0, 0, 0, 219)}):Play()
+    TweenService:Create(ConnectBtn, TweenInfo.new(0.15), {Size = UDim2.new(1, 0, 0, 48), Position = UDim2.new(0, 0, 0, 229)}):Play()
 end)
 ConnectBtn.MouseLeave:Connect(function()
-    TweenService:Create(ConnectBtn, TweenInfo.new(0.15), {Size = UDim2.new(1, 0, 0, 46), Position = UDim2.new(0, 0, 0, 220)}):Play()
+    TweenService:Create(ConnectBtn, TweenInfo.new(0.15), {Size = UDim2.new(1, 0, 0, 46), Position = UDim2.new(0, 0, 0, 230)}):Play()
 end)
 
--- footer
-local Footer = Instance.new("TextLabel")
-Footer.Size = UDim2.new(1, 0, 0, 14)
-Footer.Position = UDim2.new(0, 0, 1, -16)
+-- ====== footer (auto detected, no hardcoded names) ======
+local Footer = Instance.new("Frame")
+Footer.Size = UDim2.new(1, 0, 0, 16)
+Footer.Position = UDim2.new(0, 0, 1, -18)
 Footer.BackgroundTransparency = 1
-Footer.Text = "v" .. CONNECTOR_VERSION .. " · " .. execName .. " · " .. platformGuess
-Footer.TextColor3 = C.textMute
-Footer.TextSize = 10
-Footer.Font = Enum.Font.Code
-Footer.TextXAlignment = Enum.TextXAlignment.Left
 Footer.ZIndex = 4
 Footer.Parent = PageMain
 
--- ====== settings drawer (slides over main page) ======
+ic(Footer, deviceIcon, 11, C.textMute, UDim2.new(0, 0, 0.5, -6))
+local FootText = Instance.new("TextLabel")
+FootText.Size = UDim2.new(1, -16, 1, 0)
+FootText.Position = UDim2.new(0, 16, 0, 0)
+FootText.BackgroundTransparency = 1
+FootText.Text = "v" .. CONNECTOR_VERSION .. "  ·  " .. execName .. "  ·  " .. deviceKind
+FootText.TextColor3 = C.textMute
+FootText.TextSize = 10
+FootText.Font = Enum.Font.Code
+FootText.TextXAlignment = Enum.TextXAlignment.Left
+FootText.ZIndex = 5
+FootText.Parent = Footer
+
+local function updateFooter()
+    local hostPart = serverHost and ("  ·  host " .. serverHost) or ""
+    FootText.Text = "v" .. CONNECTOR_VERSION .. "  ·  " .. execName .. "  ·  " .. deviceKind .. hostPart
+end
+
+-- ====== settings drawer ======
 local PageSettings = Instance.new("Frame")
 PageSettings.Size = UDim2.fromScale(1, 1)
 PageSettings.Position = UDim2.new(1, 0, 0, 0)
 PageSettings.BackgroundColor3 = C.bg
-PageSettings.BackgroundTransparency = 0.05
+PageSettings.BackgroundTransparency = 0.04
 PageSettings.BorderSizePixel = 0
 PageSettings.ZIndex = 10
 PageSettings.Parent = Content
-Instance.new("UICorner", PageSettings).CornerRadius = UDim.new(0, 12)
+Instance.new("UICorner", PageSettings).CornerRadius = UDim.new(0, 14)
 
-local SetTitle = Instance.new("TextLabel")
-SetTitle.Size = UDim2.new(1, 0, 0, 18)
-SetTitle.BackgroundTransparency = 1
-SetTitle.Text = "SETTINGS"
-SetTitle.TextColor3 = C.accent
-SetTitle.TextSize = 10
-SetTitle.Font = Enum.Font.GothamBold
-SetTitle.TextXAlignment = Enum.TextXAlignment.Left
-SetTitle.ZIndex = 11
-SetTitle.Parent = PageSettings
+sectionLabel(PageSettings, IC.settings, "Settings", 4)
 
-local function makeToggle(parent, label, hint, key, y)
+local function makeToggle(parent, iconId, label, hint, key, y)
     local row = Instance.new("Frame")
-    row.Size = UDim2.new(1, 0, 0, 56)
+    row.Size = UDim2.new(1, 0, 0, 58)
     row.Position = UDim2.new(0, 0, 0, y)
     row.BackgroundColor3 = C.card
     row.BorderSizePixel = 0
     row.ZIndex = 11
     row.Parent = parent
-    Instance.new("UICorner", row).CornerRadius = UDim.new(0, 10)
+    Instance.new("UICorner", row).CornerRadius = UDim.new(0, 12)
+
+    ic(row, iconId, 14, C.accent2, UDim2.new(0, 14, 0, 12))
 
     local l = Instance.new("TextLabel")
-    l.Size = UDim2.new(1, -68, 0, 16)
-    l.Position = UDim2.new(0, 14, 0, 10)
+    l.Size = UDim2.new(1, -86, 0, 16)
+    l.Position = UDim2.new(0, 36, 0, 10)
     l.BackgroundTransparency = 1
     l.Text = label
     l.TextColor3 = C.text
@@ -630,8 +728,8 @@ local function makeToggle(parent, label, hint, key, y)
     l.Parent = row
 
     local h = Instance.new("TextLabel")
-    h.Size = UDim2.new(1, -68, 0, 14)
-    h.Position = UDim2.new(0, 14, 0, 28)
+    h.Size = UDim2.new(1, -70, 0, 16)
+    h.Position = UDim2.new(0, 14, 0, 30)
     h.BackgroundTransparency = 1
     h.Text = hint
     h.TextColor3 = C.textDim
@@ -656,7 +754,7 @@ local function makeToggle(parent, label, hint, key, y)
     local knob = Instance.new("Frame")
     knob.Size = UDim2.fromOffset(16, 16)
     knob.Position = settings[key] and UDim2.new(1, -19, 0.5, -8) or UDim2.new(0, 3, 0.5, -8)
-    knob.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+    knob.BackgroundColor3 = C.white
     knob.BorderSizePixel = 0
     knob.ZIndex = 13
     knob.Parent = sw
@@ -672,23 +770,29 @@ local function makeToggle(parent, label, hint, key, y)
     end)
 end
 
-makeToggle(PageSettings, "Disable WebSocket", "Use HTTP polling instead. Steadier on mobile / ngrok.", "disableWebSocket", 28)
-makeToggle(PageSettings, "Lazy decompile", "Skip initial script mapping, start on first grep call.", "disableInitialDecomp", 92)
-makeToggle(PageSettings, "Auto connect", "Try the saved URL automatically on UI open.", "autoConnect", 156)
+makeToggle(PageSettings, IC.signal,   "Disable WebSocket",  "Use HTTP polling instead. Steadier on mobile.",        "disableWebSocket",      28)
+makeToggle(PageSettings, IC.gauge,    "Lazy decompile",     "Skip initial mapping, start on first grep call.",       "disableInitialDecomp",  94)
+makeToggle(PageSettings, IC.plugZap,  "Auto connect",       "Reconnect to the saved URL automatically on open.",     "autoConnect",          160)
 
 local DoneBtn = Instance.new("TextButton")
 DoneBtn.Size = UDim2.new(1, 0, 0, 38)
 DoneBtn.Position = UDim2.new(0, 0, 1, -52)
 DoneBtn.BackgroundColor3 = C.card
-DoneBtn.Text = "Back"
-DoneBtn.TextColor3 = C.text
-DoneBtn.TextSize = 12
-DoneBtn.Font = Enum.Font.GothamBold
+DoneBtn.Text = ""
 DoneBtn.BorderSizePixel = 0
 DoneBtn.AutoButtonColor = false
 DoneBtn.ZIndex = 11
 DoneBtn.Parent = PageSettings
-Instance.new("UICorner", DoneBtn).CornerRadius = UDim.new(0, 10)
+Instance.new("UICorner", DoneBtn).CornerRadius = UDim.new(0, 12)
+local DBLbl = Instance.new("TextLabel")
+DBLbl.Size = UDim2.fromScale(1, 1)
+DBLbl.BackgroundTransparency = 1
+DBLbl.Text = "Back"
+DBLbl.TextColor3 = C.text
+DBLbl.TextSize = 12
+DBLbl.Font = Enum.Font.GothamBold
+DBLbl.ZIndex = 12
+DBLbl.Parent = DoneBtn
 
 local function showSettings(open)
     TweenService:Create(PageSettings, TweenInfo.new(0.3, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {
@@ -698,31 +802,33 @@ end
 SettingsBtn.MouseButton1Click:Connect(function() showSettings(true) end)
 DoneBtn.MouseButton1Click:Connect(function() showSettings(false) end)
 
--- ====== version banner (shows above status when outdated) ======
+-- ====== version banner ======
 local VersionBanner = Instance.new("Frame")
-VersionBanner.Size = UDim2.new(1, 0, 0, 0)  -- starts collapsed
+VersionBanner.Size = UDim2.new(1, 0, 0, 0)
 VersionBanner.Position = UDim2.new(0, 0, 0, 0)
 VersionBanner.BackgroundColor3 = C.warn
-VersionBanner.BackgroundTransparency = 0.8
+VersionBanner.BackgroundTransparency = 0.82
 VersionBanner.BorderSizePixel = 0
 VersionBanner.ClipsDescendants = true
 VersionBanner.ZIndex = 6
 VersionBanner.Parent = PageMain
-Instance.new("UICorner", VersionBanner).CornerRadius = UDim.new(0, 10)
+Instance.new("UICorner", VersionBanner).CornerRadius = UDim.new(0, 12)
 local VBStroke = Instance.new("UIStroke", VersionBanner)
 VBStroke.Color = C.warn
 VBStroke.Thickness = 1
-VBStroke.Transparency = 0.6
+VBStroke.Transparency = 0.55
 
+local VBIcon = ic(VersionBanner, IC.alert, 16, C.warn, UDim2.new(0, 14, 0, 14))
 local VBText = Instance.new("TextLabel")
-VBText.Size = UDim2.new(1, -28, 1, 0)
-VBText.Position = UDim2.new(0, 14, 0, 0)
+VBText.Size = UDim2.new(1, -44, 1, 0)
+VBText.Position = UDim2.new(0, 38, 0, 0)
 VBText.BackgroundTransparency = 1
 VBText.Text = ""
 VBText.TextColor3 = C.warn
 VBText.TextSize = 11
 VBText.Font = Enum.Font.GothamMedium
 VBText.TextXAlignment = Enum.TextXAlignment.Left
+VBText.TextYAlignment = Enum.TextYAlignment.Top
 VBText.TextWrapped = true
 VBText.RichText = true
 VBText.ZIndex = 7
@@ -733,40 +839,44 @@ local function showBanner(severity, html)
     local color = (severity == "blocked") and C.err or C.warn
     VBText.Text = html
     VBText.TextColor3 = color
+    VBIcon.ImageColor3 = color
     VersionBanner.BackgroundColor3 = color
     VBStroke.Color = color
     if not bannerVisible then
         bannerVisible = true
         TweenService:Create(VersionBanner, TweenInfo.new(0.35, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {
-            Size = UDim2.new(1, 0, 0, 56),
+            Size = UDim2.new(1, 0, 0, 58),
         }):Play()
-        -- nudge everything below down a bit
-        TweenService:Create(StatusRow, TweenInfo.new(0.35, Enum.EasingStyle.Quint), {Position = UDim2.new(0, 0, 0, 140)}):Play()
-        TweenService:Create(LogLabel, TweenInfo.new(0.35, Enum.EasingStyle.Quint), {Position = UDim2.new(0, 0, 0, 184)}):Play()
-        TweenService:Create(LogBox, TweenInfo.new(0.35, Enum.EasingStyle.Quint), {Position = UDim2.new(0, 0, 0, 204), Size = UDim2.new(1, 0, 0, 28)}):Play()
-        TweenService:Create(ConnectBtn, TweenInfo.new(0.35, Enum.EasingStyle.Quint), {Position = UDim2.new(0, 0, 0, 244)}):Play()
-        -- shrink window height to compensate
-        TweenService:Create(Main, TweenInfo.new(0.35, Enum.EasingStyle.Quint), {Size = UDim2.fromOffset(WIDTH, HEIGHT + 32)}):Play()
+        TweenService:Create(StatusRow, TweenInfo.new(0.35, Enum.EasingStyle.Quint), {Position = UDim2.new(0, 0, 0, 144)}):Play()
+        TweenService:Create(LogBox, TweenInfo.new(0.35, Enum.EasingStyle.Quint), {Position = UDim2.new(0, 0, 0, 216), Size = UDim2.new(1, 0, 0, 26)}):Play()
+        TweenService:Create(ConnectBtn, TweenInfo.new(0.35, Enum.EasingStyle.Quint), {Position = UDim2.new(0, 0, 0, 256)}):Play()
+        TweenService:Create(Main, TweenInfo.new(0.35, Enum.EasingStyle.Quint), {Size = UDim2.fromOffset(WIDTH, HEIGHT + 36)}):Play()
     end
 end
 
 local function paintVersionPill(status)
     if status == "current" then
-        VersionPill.TextColor3 = C.ok
+        VPLabel.TextColor3 = C.ok
+        VPIcon.ImageColor3 = C.ok
         VersionStroke.Color = C.ok
-        VersionPill.Text = "v" .. CONNECTOR_VERSION .. " ✓"
+        VPIcon.Image = IC.ok
+        VPLabel.Text = "v" .. CONNECTOR_VERSION
     elseif status == "outdated" then
-        VersionPill.TextColor3 = C.warn
+        VPLabel.TextColor3 = C.warn
+        VPIcon.ImageColor3 = C.warn
         VersionStroke.Color = C.warn
-        VersionPill.Text = "v" .. CONNECTOR_VERSION .. " ↑"
+        VPIcon.Image = IC.chevronUp
+        VPLabel.Text = "v" .. CONNECTOR_VERSION
     elseif status == "blocked" then
-        VersionPill.TextColor3 = C.err
+        VPLabel.TextColor3 = C.err
+        VPIcon.ImageColor3 = C.err
         VersionStroke.Color = C.err
-        VersionPill.Text = "v" .. CONNECTOR_VERSION .. " ✕"
+        VPIcon.Image = IC.err
+        VPLabel.Text = "v" .. CONNECTOR_VERSION
     end
 end
 
--- ====== close anim ======
+-- ====== close ======
 local function closeUI()
     if pulseConn then pulseConn:Disconnect() end
     TweenService:Create(Main, TweenInfo.new(0.28, Enum.EasingStyle.Back, Enum.EasingDirection.In), {
@@ -788,8 +898,6 @@ local function bootConnector(base)
     getgenv().DisableInitialScriptDecompMapping = settings.disableInitialDecomp
 
     task.wait(0.5)
-    -- prefer the bridge's own /script.luau so server + connector are always in sync
-    local scheme = base:match("^https") and "https" or "http"
     local connectorUrl = base .. "/script.luau"
     local r = tryRequest(connectorUrl, "GET")
     local source
@@ -825,8 +933,9 @@ local function tryConnect()
     end
     saveURL(url)
 
-    BtnLabel.Text = "Checking bridge..."
-    setStatus("pending", "Verifying...")
+    BtnLabel.Text = "Checking bridge"
+    BtnIcon.Image = IC.loader
+    setStatus("pending", "Verifying")
     pushLog("ping " .. url, C.textDim)
 
     task.spawn(function()
@@ -835,15 +944,20 @@ local function tryConnect()
             setStatus("offline", "Bridge unreachable")
             pushLog("no response from bridge", C.err)
             BtnLabel.Text = "Retry"
+            BtnIcon.Image = IC.refresh
             connecting = false
             return
         end
         pushLog("bridge alive · " .. base, C.ok)
 
-        -- version probe
         local v = queryVersion(base)
         if v and v.compare then
             paintVersionPill(v.compare.status)
+            -- pull server reported host so footer can show it, no hardcoding
+            if v.server and v.server.platform then
+                serverHost = (type(v.server.platform) == "table" and v.server.platform.display) or tostring(v.server.platform)
+                updateFooter()
+            end
             if v.compare.status == "current" then
                 pushLog("version current · " .. v.server.version, C.ok)
             else
@@ -855,9 +969,9 @@ local function tryConnect()
                 showBanner(v.compare.status, html)
                 pushLog("version " .. v.compare.status, v.compare.status == "blocked" and C.err or C.warn)
                 if v.compare.status == "blocked" then
-                    setStatus("blocked", "Update required · cannot boot")
-                    BtnLabel.Text = "Cannot Boot"
-                    ConnectBtn.AutoButtonColor = false
+                    setStatus("blocked", "Update required")
+                    BtnLabel.Text = "Cannot boot"
+                    BtnIcon.Image = IC.err
                     TweenService:Create(ConnectBtn, TweenInfo.new(0.2), {BackgroundColor3 = C.err}):Play()
                     BtnGrad.Color = ColorSequence.new(C.err, Color3.fromRGB(160, 40, 60))
                     connecting = false
@@ -869,7 +983,8 @@ local function tryConnect()
         end
 
         setStatus("online", "Connected · " .. url)
-        BtnLabel.Text = "Booting connector ✓"
+        BtnLabel.Text = "Booting"
+        BtnIcon.Image = IC.check
         TweenService:Create(ConnectBtn, TweenInfo.new(0.2), {BackgroundColor3 = C.ok}):Play()
         BtnGrad.Color = ColorSequence.new(C.ok, Color3.fromRGB(40, 160, 100))
 
@@ -884,7 +999,7 @@ ConnectBtn.MouseButton1Click:Connect(function()
     tryConnect()
 end)
 
--- ====== drag (mouse + touch combined) ======
+-- ====== drag (mouse + touch) ======
 local dragging, dragStart, startPos
 Header.InputBegan:Connect(function(inp)
     if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
@@ -905,7 +1020,7 @@ UserInputService.InputEnded:Connect(function(inp)
     end
 end)
 
--- ====== orb drift loop ======
+-- ====== orb drift ======
 local orbConn
 orbConn = RunService.Heartbeat:Connect(function()
     if not Overlay.Parent then orbConn:Disconnect() return end
@@ -914,7 +1029,7 @@ orbConn = RunService.Heartbeat:Connect(function()
     orb2.Position = UDim2.new(0.7 + math.cos(t * 0.8) * 0.12, 0, 0.7 + math.sin(t * 1.1) * 0.1, 0)
 end)
 
--- ====== open animation ======
+-- ====== open ======
 Main.Size = UDim2.fromOffset(WIDTH, 0)
 Main.Position = UDim2.new(0.5, -WIDTH/2, 0.5, 0)
 TweenService:Create(Overlay, TweenInfo.new(0.4), {BackgroundTransparency = 0.4}):Play()
@@ -923,9 +1038,9 @@ TweenService:Create(Main, TweenInfo.new(0.5, Enum.EasingStyle.Back, Enum.EasingD
     Position = UDim2.new(0.5, -WIDTH/2, 0.5, -HEIGHT/2),
 }):Play()
 
-pushLog("ui ready · " .. execName, C.accent)
+pushLog("ui ready · " .. execName .. " on " .. deviceKind, C.accent)
 
--- saved url auto check
+-- auto check saved url
 local saved = loadURL()
 if saved and #saved > 4 then
     TextInput.Text = saved
@@ -939,6 +1054,10 @@ if saved and #saved > 4 then
             local v = queryVersion(base)
             if v and v.compare then
                 paintVersionPill(v.compare.status)
+                if v.server and v.server.platform then
+                    serverHost = (type(v.server.platform) == "table" and v.server.platform.display) or tostring(v.server.platform)
+                    updateFooter()
+                end
                 if v.compare.status ~= "current" then
                     local html = string.format(
                         '<b>%s</b>  your v%s · latest v%s\n<font color="rgb(200,200,220)">%s</font>',
