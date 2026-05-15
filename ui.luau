@@ -933,6 +933,20 @@ local function tryConnect()
     end
     saveURL(url)
 
+    -- mobile can't reach localhost. roblox app + termux/proot are in separate net namespaces.
+    -- catch it here so the user doesn't sit through a 30s timeout.
+    local stripped = url:gsub("^https?://", ""):gsub("/.*$", "")
+    local looksLocal = stripped:match("^localhost") or stripped:match("^127%.0%.0%.1") or stripped:match("^0%.0%.0%.0") or stripped:match("^10%.") or stripped:match("^192%.168%.") or stripped:match("^172%.1[6-9]%.") or stripped:match("^172%.2%d%.") or stripped:match("^172%.3[01]%.")
+    if deviceKind == "mobile" and looksLocal then
+        setStatus("offline", "Localhost not reachable from mobile")
+        pushLog("localhost won't work from roblox on mobile", C.err)
+        pushLog("use a tunnel: cloudflared tunnel --url http://localhost:16384", C.warn)
+        BtnLabel.Text = "Need tunnel"
+        BtnIcon.Image = IC.alert
+        connecting = false
+        return
+    end
+
     BtnLabel.Text = "Checking bridge"
     BtnIcon.Image = IC.loader
     setStatus("pending", "Verifying")

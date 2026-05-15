@@ -130,13 +130,17 @@ npm start
 
 server listens on `:16384`. dashboard at `http://localhost:16384/`.
 
-expose it to your phone via cloudflared:
+### mobile note
+
+if you're running the server on the same Android phone (Termux) and connecting from Roblox on the same phone, `localhost:16384` will NOT work. Roblox runs in its own network sandbox and can't see Termux. you MUST tunnel:
 
 ```bash
 cloudflared tunnel --url http://localhost:16384
 ```
 
-paste the `https://*.trycloudflare.com` URL into the in game UI.
+paste the `https://*.trycloudflare.com` URL into the in game UI. on Windows / macOS / Linux desktop, localhost works fine because the Roblox process and the server share the same OS network namespace.
+
+the UI will refuse to connect to localhost from a mobile device and tell you to start a tunnel.
 
 ### register with your MCP client
 
