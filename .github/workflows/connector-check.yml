@@ -19,28 +19,25 @@ jobs:
 
       - name: install luau cli
         run: |
+          set -e
           curl -sSL -o luau.zip https://github.com/luau-lang/luau/releases/latest/download/luau-ubuntu.zip
           unzip -o luau.zip
-          chmod +x luau luau-analyze
-          ./luau --version
+          chmod +x luau luau-analyze luau-compile
+          ./luau-compile --help | head -3 || true
 
-      - name: parse check connector.luau
-        # roblox globals aren't defined in stock luau, so we wrap in a sandbox
-        # that just shadows the names. we only care that the file parses + no
-        # obvious syntax errors before we ship it to a million clients
-        run: |
-          cat > _check.luau <<'EOF'
-          local game, workspace, script = {}, {}, {}
-          local Instance, Color3, Vector2, Vector3, UDim2, UDim = {}, {}, {}, {}, {}, {}
-          local task, typeof, request, loadstring = {wait=function()end,spawn=function()end,defer=function()end,delay=function()end}, function() return "" end, function() end, function() return function() end end
-          local getgenv, getrenv, gethui = function() return {} end, function() return {} end, function() return {} end
-          local writefile, readfile, isfile = function() end, function() return "" end, function() return false end
-          local identifyexecutor = function() return "ci" end
-          EOF
-          ./luau-analyze --formatter=plain connector.luau || true
-          ./luau-analyze --formatter=plain ui.luau || true
+      - name: compile connector.luau
+        # luau-compile just parses + bytecodes, no Roblox globals needed.
+        # this catches syntax errors before they hit a million clients
+        run: ./luau-compile -O0 connector.luau > /dev/null
+
+      - name: compile ui.luau
+        run: ./luau-compile -O0 ui.luau > /dev/null
 
       - name: version pinned in ui
+        run: grep -E 'CONNECTOR_VERSION\s*=\s*"[0-9]+\.[0-9]+\.[0-9]+"' ui.luau
+
+      - name: size sanity (catch accidental empty file)
         run: |
-          grep -E 'CONNECTOR_VERSION\s*=\s*"[0-9]+\.[0-9]+\.[0-9]+"' ui.luau
-          grep -E 'CONNECTOR_VERSION\s*=\s*"[0-9]+\.[0-9]+\.[0-9]+"' connector.luau 2>/dev/null || true
+          wc -c connector.luau ui.luau
+          test $(wc -c < connector.luau) -gt 5000
+          test $(wc -c < ui.luau) -gt 5000

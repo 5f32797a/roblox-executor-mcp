@@ -2,7 +2,7 @@
   "name": "roblox-mcp-server",
   "version": "3.0.0",
   "connectorVersion": "3.0.0",
-  "description": "An MCP server for interacting with Roblox Game Clients",
+  "description": "An MCP server for interacting with Roblox Game Clients (Delta, etc) over WebSocket+HTTP, with a server side decompile pipeline and in game UI.",
   "type": "module",
   "main": "dist/index.js",
   "bin": {
@@ -10,7 +10,10 @@
   },
   "files": [
     "dist",
+    "scripts/postinstall.mjs",
+    "scripts/install-harnesses.mjs",
     "connector.luau",
+    "ui.luau",
     "README.md"
   ],
   "scripts": {
@@ -19,11 +22,31 @@
     "install:harnesses": "node scripts/install-harnesses.mjs",
     "start": "node dist/index.js",
     "update": "node scripts/install-harnesses.mjs --update",
-    "prepare": "npm run build"
+    "prepare": "npm run build",
+    "postinstall": "node scripts/postinstall.mjs",
+    "prepublishOnly": "npm run build"
   },
-  "keywords": [],
-  "author": "",
-  "license": "ISC",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/DexCodeSX/roblox-executor-mcp.git"
+  },
+  "homepage": "https://github.com/DexCodeSX/roblox-executor-mcp#readme",
+  "bugs": {
+    "url": "https://github.com/DexCodeSX/roblox-executor-mcp/issues"
+  },
+  "keywords": [
+    "mcp",
+    "roblox",
+    "delta",
+    "executor",
+    "luau",
+    "decompile",
+    "claude",
+    "cursor",
+    "model-context-protocol"
+  ],
+  "author": "DexCodeSX",
+  "license": "MIT",
   "packageManager": "pnpm@10.27.0",
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.25.1",

@@ -7,21 +7,40 @@
 
 <p align="center">
   <a href="#install"><img src="https://img.shields.io/badge/install-1m-8264ff?style=for-the-badge" alt="install"></a>
-  <a href="#new-in-3"><img src="https://img.shields.io/badge/what's%20new-v3.0.0-50c8ff?style=for-the-badge" alt="whats new"></a>
+  <a href="#new_in_v3"><img src="https://img.shields.io/badge/what's%20new-v3.0.0-50c8ff?style=for-the-badge" alt="whats new"></a>
+  <a href="#clients"><img src="https://img.shields.io/badge/mcp%20clients-8-22c55e?style=for-the-badge" alt="clients"></a>
+  <a href="https://www.npmjs.com/package/roblox-mcp-server"><img src="https://img.shields.io/npm/v/roblox-mcp-server?style=for-the-badge&label=npm&color=cb3837" alt="npm"></a>
   <a href="https://github.com/DexCodeSX/roblox-executor-mcp/actions"><img src="https://img.shields.io/github/actions/workflow/status/DexCodeSX/roblox-executor-mcp/ci.yml?style=for-the-badge&label=ci" alt="ci"></a>
 </p>
 
 ---
 
+## <a id="clients"></a>pick your MCP client
+
+| client                                    | guide                                |
+|-------------------------------------------|--------------------------------------|
+| Claude Desktop + Claude Code              | [CLAUDE_MCP.md](./CLAUDE_MCP.md)     |
+| Cursor                                    | [CURSOR_MCP.md](./CURSOR_MCP.md)     |
+| Windsurf                                  | [WINDSURF_MCP.md](./WINDSURF_MCP.md) |
+| VS Code (Copilot Chat)                    | [VSCODE_MCP.md](./VSCODE_MCP.md)     |
+| Zed                                       | [ZED_MCP.md](./ZED_MCP.md)           |
+| Cline                                     | [CLINE_MCP.md](./CLINE_MCP.md)       |
+| Roo Code                                  | [ROOCODE_MCP.md](./ROOCODE_MCP.md)   |
+| Continue                                  | [CONTINUE_MCP.md](./CONTINUE_MCP.md) |
+
+each file has the exact config path, JSON shape, and copy paste snippet for that client.
+
+---
+
 ## what it does
 
-bridges any MCP capable client (Claude Code, Cursor, etc) to a Roblox executor running in a real game session. lets the model decompile scripts, spy remotes, click buttons, type text, fire signals, run lua, all from chat.
+bridges any MCP capable client (Claude Code, Cursor, Windsurf, etc) to a Roblox executor running in a real game session. lets the model decompile scripts, spy remotes, click buttons, type text, fire signals, run lua, all from chat.
 
 upstream by `notpoiu`. this fork rebuilds the decompile path end to end and adds a real UI.
 
 ---
 
-## <a id="new-in-3"></a>new in v3.0.0
+## <a id="new_in_v3"></a>new in v3.0.0
 
 ### decompile pipeline that doesn't fail
 
@@ -61,7 +80,7 @@ PlayerModule and all CoreScripts now return clean Roblox source in under a secon
 new `ui.luau` ships a glassy connection panel. drop it in the executor:
 
 ```lua
-loadstring(game:HttpGet("https://your-bridge-url/ui.luau"))()
+loadstring(game:HttpGet("https://raw.githubusercontent.com/DexCodeSX/roblox-executor-mcp/refs/heads/main/ui.luau"))()
 ```
 
 features:
@@ -70,7 +89,7 @@ features:
 - platform aware "how to update" hint (macos / linux / termux / wsl / windows)
 - live activity log of the handshake
 - settings drawer with three toggles (websocket / lazy decomp / autoconnect)
-- drag works on mouse + touch
+- drag works on mouse + touch (PC + mobile)
 - animated background orbs that drift behind the window
 - saved URL auto checks on open
 
@@ -89,6 +108,17 @@ connector reports its version + platform to `/api/version`. server replies with 
 ---
 
 ## <a id="install"></a>install
+
+via npm (recommended):
+
+```bash
+npm install -g roblox-mcp-server
+# postinstall prints the absolute boot path, something like:
+#   /usr/lib/node_modules/roblox-mcp-server/dist/index.js
+# point your MCP client at that path, or use the `roblox-mcp` bin directly
+```
+
+from source:
 
 ```bash
 git clone https://github.com/DexCodeSX/roblox-executor-mcp
@@ -110,13 +140,17 @@ paste the `https://*.trycloudflare.com` URL into the in game UI.
 
 ### register with your MCP client
 
+pick one from [the clients table above](#clients). each file has the exact JSON / YAML for that client.
+
+quick auto installer (Claude Code, Cursor, others where the CLI supports it):
+
 ```bash
 npm run install:harnesses
 # or non interactive:
 npm run install:harnesses -- --plain
 ```
 
-writes the right config for Claude Code / Cursor / etc and prints the loader.
+writes the right config and prints the loader.
 
 ---
 
@@ -125,14 +159,14 @@ writes the right config for Claude Code / Cursor / etc and prints the loader.
 simplest path, recommended:
 
 ```lua
-loadstring(game:HttpGet("https://your-bridge-url/ui.luau"))()
+loadstring(game:HttpGet("https://raw.githubusercontent.com/DexCodeSX/roblox-executor-mcp/refs/heads/main/ui.luau"))()
 ```
 
 skip the UI, boot the connector directly:
 
 ```lua
 getgenv().BridgeURL = "your-bridge-url"
-loadstring(game:HttpGet("https://your-bridge-url/script.luau"))()
+loadstring(game:HttpGet("https://raw.githubusercontent.com/DexCodeSX/roblox-executor-mcp/refs/heads/main/connector.luau"))()
 ```
 
 options:

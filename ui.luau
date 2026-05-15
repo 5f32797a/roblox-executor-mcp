@@ -4,7 +4,7 @@
 -- settings drawer (websocket / decomp toggles), live event log, animated open/close
 
 local CONNECTOR_VERSION = "3.0.0"
-local CONNECTOR_LOADER  = "https://raw.githubusercontent.com/DexCodeSX/roblox-executor-mcp/main/connector.luau"
+local CONNECTOR_LOADER  = "https://raw.githubusercontent.com/DexCodeSX/roblox-executor-mcp/refs/heads/main/connector.luau"
 
 local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
