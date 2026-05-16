@@ -298,7 +298,7 @@ LogoGrad.Rotation = 135
 ic(Logo, IC.logo, 18, C.white, UDim2.new(0.5, -9, 0.5, -9))
 
 local Title = Instance.new("TextLabel")
-Title.Size = UDim2.new(1, -150, 0, 18)
+Title.Size = UDim2.new(1, -180, 0, 18)
 Title.Position = UDim2.new(0, 60, 0, 12)
 Title.BackgroundTransparency = 1
 Title.Text = "MCP Connector"
@@ -310,7 +310,7 @@ Title.ZIndex = 4
 Title.Parent = Header
 
 local Sub = Instance.new("TextLabel")
-Sub.Size = UDim2.new(1, -150, 0, 14)
+Sub.Size = UDim2.new(1, -180, 0, 14)
 Sub.Position = UDim2.new(0, 60, 0, 32)
 Sub.BackgroundTransparency = 1
 Sub.Text = "Roblox executor bridge"
@@ -324,7 +324,7 @@ Sub.Parent = Header
 -- version pill (right side). starts neutral, recolors after probe
 local VersionPill = Instance.new("Frame")
 VersionPill.Size = UDim2.fromOffset(66, 22)
-VersionPill.Position = UDim2.new(1, -126, 0.5, -11)
+VersionPill.Position = UDim2.new(1, -158, 0.5, -11)
 VersionPill.BackgroundColor3 = C.cardAlt
 VersionPill.BorderSizePixel = 0
 VersionPill.ZIndex = 5
@@ -374,8 +374,8 @@ local function makeIconButton(name, iconId, posX, accent)
     return b, img
 end
 
-local SettingsBtn = makeIconButton("Settings", IC.settings, -52)
-local CloseBtn = makeIconButton("Close", IC.close, -20, Color3.fromRGB(255, 130, 130))
+local SettingsBtn = makeIconButton("Settings", IC.settings, -84)
+local CloseBtn = makeIconButton("Close", IC.close, -50, Color3.fromRGB(255, 130, 130))
 
 -- ====== content ======
 local Content = Instance.new("Frame")
