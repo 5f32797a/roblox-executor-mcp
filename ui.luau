@@ -298,7 +298,7 @@ LogoGrad.Rotation = 135
 ic(Logo, IC.logo, 18, C.white, UDim2.new(0.5, -9, 0.5, -9))
 
 local Title = Instance.new("TextLabel")
-Title.Size = UDim2.new(1, -200, 0, 18)
+Title.Size = UDim2.new(1, -150, 0, 18)
 Title.Position = UDim2.new(0, 60, 0, 12)
 Title.BackgroundTransparency = 1
 Title.Text = "MCP Connector"
@@ -310,7 +310,7 @@ Title.ZIndex = 4
 Title.Parent = Header
 
 local Sub = Instance.new("TextLabel")
-Sub.Size = UDim2.new(1, -200, 0, 14)
+Sub.Size = UDim2.new(1, -150, 0, 14)
 Sub.Position = UDim2.new(0, 60, 0, 32)
 Sub.BackgroundTransparency = 1
 Sub.Text = "Roblox executor bridge"
@@ -323,8 +323,8 @@ Sub.Parent = Header
 
 -- version pill (right side). starts neutral, recolors after probe
 local VersionPill = Instance.new("Frame")
-VersionPill.Size = UDim2.fromOffset(86, 24)
-VersionPill.Position = UDim2.new(1, -160, 0.5, -12)
+VersionPill.Size = UDim2.fromOffset(66, 22)
+VersionPill.Position = UDim2.new(1, -126, 0.5, -11)
 VersionPill.BackgroundColor3 = C.cardAlt
 VersionPill.BorderSizePixel = 0
 VersionPill.ZIndex = 5
@@ -335,10 +335,10 @@ VersionStroke.Color = C.line
 VersionStroke.Thickness = 1
 VersionStroke.Transparency = 0.4
 
-local VPIcon = ic(VersionPill, IC.sparkles, 12, C.textDim, UDim2.new(0, 9, 0.5, -6))
+local VPIcon = ic(VersionPill, IC.sparkles, 11, C.textDim, UDim2.new(0, 7, 0.5, -5))
 local VPLabel = Instance.new("TextLabel")
-VPLabel.Size = UDim2.new(1, -28, 1, 0)
-VPLabel.Position = UDim2.new(0, 26, 0, 0)
+VPLabel.Size = UDim2.new(1, -22, 1, 0)
+VPLabel.Position = UDim2.new(0, 20, 0, 0)
 VPLabel.BackgroundTransparency = 1
 VPLabel.Text = "v" .. CONNECTOR_VERSION
 VPLabel.TextColor3 = C.textDim
@@ -374,8 +374,8 @@ local function makeIconButton(name, iconId, posX, accent)
     return b, img
 end
 
-local SettingsBtn = makeIconButton("Settings", IC.settings, -64)
-local CloseBtn = makeIconButton("Close", IC.close, -28, Color3.fromRGB(255, 130, 130))
+local SettingsBtn = makeIconButton("Settings", IC.settings, -52)
+local CloseBtn = makeIconButton("Close", IC.close, -20, Color3.fromRGB(255, 130, 130))
 
 -- ====== content ======
 local Content = Instance.new("Frame")
@@ -672,10 +672,10 @@ Footer.BackgroundTransparency = 1
 Footer.ZIndex = 4
 Footer.Parent = PageMain
 
-ic(Footer, deviceIcon, 11, C.textMute, UDim2.new(0, 0, 0.5, -6))
+ic(Footer, deviceIcon, 13, C.textMute, UDim2.new(0, 0, 0.5, -7))
 local FootText = Instance.new("TextLabel")
-FootText.Size = UDim2.new(1, -16, 1, 0)
-FootText.Position = UDim2.new(0, 16, 0, 0)
+FootText.Size = UDim2.new(1, -20, 1, 0)
+FootText.Position = UDim2.new(0, 20, 0, 0)
 FootText.BackgroundTransparency = 1
 FootText.Text = "v" .. CONNECTOR_VERSION .. "  ·  " .. execName .. "  ·  " .. deviceKind
 FootText.TextColor3 = C.textMute
