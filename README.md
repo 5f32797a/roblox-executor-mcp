@@ -58,7 +58,7 @@ decomp mapping, gc scans, spy polling all read from `DeviceProfile`. mobile and 
 
 connector ↔ server bridge now carries outbound `event` messages. server fans them out over an SSE stream at `/api/events` (filter with `?kind=` and `?clientId=`).
 
-new MCP tool `subscribe-remote` flips a delta poller inside the connector. every new Cobalt remote call gets pushed as a `remote-call` event. agents stop hammering `get-remote-spy-logs` in a loop.
+new MCP tool `subscribe-remote` flips a diff poller inside the connector. every new Cobalt remote call gets pushed as a `remote-call` event. agents stop hammering `get-remote-spy-logs` in a loop.
 
 ### hot reload
 
@@ -93,7 +93,7 @@ client sends bytecode
     ↓
 [3] race lua.expert + medal + konstant in parallel    first valid wins
     ↓
-[4] fall back to Delta native decompile
+[4] fall back to native executor decompile
 ```
 
 PlayerModule and all CoreScripts now return clean Roblox source in under a second.
@@ -186,15 +186,13 @@ quick auto installer (Claude Code, Cursor, others where the CLI supports it):
 
 ```bash
 npm run install:harnesses
-# or non interactive:
-npm run install:harnesses -- --plain
 ```
 
 writes the right config and prints the loader.
 
 ---
 
-## usage from delta
+## usage in roblox
 
 simplest path, recommended:
 
