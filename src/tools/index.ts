@@ -19,6 +19,9 @@ import registerGetRemoteSpyLogs from "./impl/remote-spy/get-remote-spy-logs.js";
 import registerClearRemoteSpyLogs from "./impl/remote-spy/clear-remote-spy-logs.js";
 import registerBlockRemote from "./impl/remote-spy/block-remote.js";
 import registerIgnoreRemote from "./impl/remote-spy/ignore-remote.js";
+import registerSubscribeRemote from "./impl/remote-spy/subscribe-remote.js";
+import registerHotReload from "./impl/execution/hot-reload.js";
+import registerFindAnticheat from "./impl/inspection/find-anticheat.js";
 
 import registerTypeTextBox from "./impl/gui/type-text-box.js";
 import registerClickButton from "./impl/gui/click-button.js";
@@ -49,6 +52,9 @@ export function registerAllTools(server: McpServer): void {
   registerClearRemoteSpyLogs(server);
   registerBlockRemote(server);
   registerIgnoreRemote(server);
+  registerSubscribeRemote(server);
+  registerHotReload(server);
+  registerFindAnticheat(server);
 
   registerTypeTextBox(server);
   registerClickButton(server);

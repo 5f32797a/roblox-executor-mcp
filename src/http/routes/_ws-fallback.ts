@@ -6,6 +6,7 @@ import {
   unregisterClient,
 } from "../../bridge/handlers/shared/registry.js";
 import type { RobloxResponse } from "../../bridge/types.js";
+import { publish } from "../../bridge/event-bus.js";
 
 interface RegisterMessage {
   type: "register";
@@ -14,6 +15,14 @@ interface RegisterMessage {
   placeId?: number;
   jobId?: string;
   placeName?: string;
+  device?: string;
+  deviceFlags?: Record<string, boolean>;
+}
+
+interface EventMessage {
+  type: "event";
+  kind: string;
+  [key: string]: unknown;
 }
 
 export function WS(ws: WebSocket): void {
@@ -35,6 +44,14 @@ export function WS(ws: WebSocket): void {
           ws,
         });
         ws.send(JSON.stringify({ type: "registered", clientId }));
+        publish({ kind: "client-registered", clientId, ts: Date.now(), device: info.device, deviceFlags: info.deviceFlags });
+        return;
+      }
+
+      if ((data as { type?: string }).type === "event") {
+        const ev = data as unknown as EventMessage;
+        const clientId = getClientIdByWs(ws);
+        publish({ ...ev, kind: ev.kind, clientId, ts: Date.now() });
         return;
       }
 

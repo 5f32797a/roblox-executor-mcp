@@ -1,7 +1,7 @@
 {
   "name": "roblox-mcp-server",
-  "version": "3.0.0",
-  "connectorVersion": "3.0.0",
+  "version": "3.1.0",
+  "connectorVersion": "3.1.0",
   "description": "An MCP server for interacting with Roblox Game Clients (Delta, etc) over WebSocket+HTTP, with a server side decompile pipeline and in game UI.",
   "type": "module",
   "main": "dist/index.js",
@@ -28,11 +28,11 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/DexCodeSX/roblox-executor-mcp.git"
+    "url": "git+https://gitlab.com/DexCodeSX/roblox-executor-mcp.git"
   },
-  "homepage": "https://github.com/DexCodeSX/roblox-executor-mcp#readme",
+  "homepage": "https://gitlab.com/DexCodeSX/roblox-executor-mcp#readme",
   "bugs": {
-    "url": "https://github.com/DexCodeSX/roblox-executor-mcp/issues"
+    "url": "https://gitlab.com/DexCodeSX/roblox-executor-mcp/-/issues"
   },
   "keywords": [
     "mcp",

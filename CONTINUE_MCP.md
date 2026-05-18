@@ -48,5 +48,5 @@ Continue reloads on file save. open the assistant, you should see new tools unde
 ## Roblox side
 
 ```lua
-loadstring(game:HttpGet("https://raw.githubusercontent.com/DexCodeSX/roblox-executor-mcp/refs/heads/main/ui.luau"))()
+loadstring(game:HttpGet("https://gitlab.com/DexCodeSX/roblox-executor-mcp/-/raw/main/ui.luau"))()
 ```

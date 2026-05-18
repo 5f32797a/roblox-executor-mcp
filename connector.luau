@@ -122,6 +122,40 @@ local ScriptContext = cloneref(game:GetService("ScriptContext"))
 local HttpService = cloneref(game:GetService("HttpService"))
 local LogService = cloneref(game:GetService("LogService"))
 local Players = cloneref(game:GetService("Players"))
+local UserInputService = cloneref(game:GetService("UserInputService"))
+local GuiService = cloneref(game:GetService("GuiService"))
+
+--// Device Profile \\--
+-- crashes/lags happen when we slam mobile or console with the same batch sizes
+-- that desktop handles. detect once, expose tunables that every heavy tool reads.
+local DeviceProfile = (function()
+    local touch = UserInputService.TouchEnabled
+    local kbd = UserInputService.KeyboardEnabled
+    local mouse = UserInputService.MouseEnabled
+    local gamepad = UserInputService.GamepadEnabled
+    local isTen = false
+    pcall(function() isTen = GuiService:IsTenFootInterface() end)
+
+    local kind
+    if isTen then
+        kind = "console"
+    elseif touch and not (kbd and mouse) then
+        kind = "mobile"
+    else
+        kind = "desktop"
+    end
+
+    local profiles = {
+        mobile  = { uploadBatch = 3, uploadInterval = 1.2, scanChunk = 80,  scanSleep = 0.06, spyMaxLogged = 40, decompTimeout = 18 },
+        console = { uploadBatch = 4, uploadInterval = 1.0, scanChunk = 120, scanSleep = 0.04, spyMaxLogged = 60, decompTimeout = 15 },
+        desktop = { uploadBatch = 8, uploadInterval = 0.5, scanChunk = 250, scanSleep = 0.01, spyMaxLogged = 120, decompTimeout = 12 },
+    }
+    local p = profiles[kind]
+    p.kind = kind
+    p.touch, p.keyboard, p.mouse, p.gamepad = touch, kbd, mouse, gamepad
+    return p
+end)()
+getgenv().__mcp_device = DeviceProfile  -- so user scripts can read it too
 
 --// Compatibility Check \\--
 local WebSocketAvailable = (
@@ -144,6 +178,13 @@ local function GetRegistrationInfo()
         placeId = game.PlaceId,
         jobId = game.JobId,
         placeName = placeName,
+        device = DeviceProfile.kind,
+        deviceFlags = {
+            touch = DeviceProfile.touch,
+            keyboard = DeviceProfile.keyboard,
+            mouse = DeviceProfile.mouse,
+            gamepad = DeviceProfile.gamepad,
+        },
     }
 end
 
@@ -159,6 +200,19 @@ local BaseBridge = {}; do
         self.Callbacks[type] = callback
         self.RawCallbacks = self.RawCallbacks or {}
         self.RawCallbacks[type] = true
+    end
+
+    -- generic outbound event push. used by subscribe-remote, hot-reload acks, ac findings.
+    -- ws path only. http poll connector silently no-ops (no inbound channel for events).
+    function BaseBridge:PushEvent(kind, payload)
+        if not self.Connected or not self.WebSocket then return end
+        local msg = { type = "event", kind = kind }
+        if typeof(payload) == "table" then
+            for k, v in payload do msg[k] = v end
+        end
+        pcall(function()
+            self.WebSocket:Send(HttpService:JSONEncode(msg))
+        end)
     end
 
     function BaseBridge:CreateAlias(type, aliases)
@@ -618,11 +672,11 @@ local ScriptDescendantAddedConnection = nil
 local UploadQueue = {}
 local UploadQueueDebugIds = {}
 local UploadQueueThread = nil
-local UploadBatchMax = 8
-local UploadFlushInterval = 0.5
+local UploadBatchMax = DeviceProfile.uploadBatch
+local UploadFlushInterval = DeviceProfile.uploadInterval
 local UploadMaxAttempts = 3
 local BytecodeTimeoutSeconds = 3
-local DecompileTimeoutSeconds = 12
+local DecompileTimeoutSeconds = DeviceProfile.decompTimeout
 local MarkScriptProcessed
 local ActiveBridge = nil
 
@@ -923,7 +977,7 @@ local function StartScriptMapping(clientId)
 
         for idx, scriptObject in ValidScripts do
             task.defer(MappedSourceLimiter.QueueOperation, MappedSourceLimiter, scriptObject)
-            if idx % 250 == 0 then task.wait(0.1) end
+            if idx % DeviceProfile.scanChunk == 0 then task.wait(DeviceProfile.scanSleep) end
         end
 
         if SourcesToMap == 0 then
@@ -1515,6 +1569,216 @@ while true do
             message = "Successfully fired click signals on Button."
         }
     end)
+
+    -- ===== subscribe-remote (push deltas instead of polling) =====
+    do
+        local sub = { active = false, name = "", dir = "Both", thread = nil, seen = {} }
+
+        local function snapshotCall(call)
+            return {
+                Arguments = call.Arguments,
+                Origin = call.Origin,
+                IsExecutor = call.IsExecutor or false,
+                IsActor = call.IsActor or false,
+                Line = call.Line,
+            }
+        end
+
+        local function pollOnce()
+            local C = getgenv().Cobalt
+            if not (C and C.shared and C.shared.Logs) then return end
+            local function scan(tbl, dirLabel)
+                if sub.dir ~= "Both" and sub.dir ~= dirLabel then return end
+                for inst, log in tbl do
+                    if typeof(inst) ~= "Instance" then continue end
+                    local nm = ""
+                    pcall(function() nm = inst.Name end)
+                    if sub.name ~= "" and not string.find(string.lower(nm), string.lower(sub.name), 1, true) then continue end
+                    local key = tostring(inst) .. "|" .. dirLabel
+                    local last = sub.seen[key] or 0
+                    local total = #log.Calls
+                    if total > last then
+                        local toSend = math.min(total - last, 10)  -- never flood
+                        for i = total - toSend + 1, total do
+                            local call = log.Calls[i]
+                            if call then
+                                Bridge:PushEvent("remote-call", {
+                                    remoteName = nm,
+                                    remoteClass = inst.ClassName,
+                                    direction = dirLabel,
+                                    method = log.Method,
+                                    callIndex = i,
+                                    call = snapshotCall(call),
+                                })
+                            end
+                        end
+                        sub.seen[key] = total
+                    end
+                end
+            end
+            pcall(scan, C.shared.Logs.Outgoing, "Outgoing")
+            pcall(scan, C.shared.Logs.Incoming, "Incoming")
+        end
+
+        local function startLoop()
+            if sub.thread then return end
+            -- mobile gets 0.6s, console 0.4s, desktop 0.2s. anti-lag.
+            local interval = DeviceProfile.kind == "mobile" and 0.6
+                or DeviceProfile.kind == "console" and 0.4
+                or 0.2
+            sub.thread = task.spawn(function()
+                while sub.active do
+                    pcall(pollOnce)
+                    task.wait(interval)
+                end
+                sub.thread = nil
+            end)
+        end
+
+        Bridge:BindToType("subscribe-remote", function(data)
+            if data.enable == false then
+                sub.active = false
+                sub.thread = nil
+                return { status = "stopped" }
+            end
+            assert(getgenv().Cobalt, "Cobalt remote spy is not loaded. Call ensure-remote-spy first.")
+            sub.name = data.nameFilter or ""
+            sub.dir = data.direction or "Both"
+            sub.active = true
+            -- seed seen counts so we only stream NEW calls from now on
+            local C = getgenv().Cobalt
+            sub.seen = {}
+            local function seed(tbl, dirLabel)
+                for inst, log in tbl do
+                    if typeof(inst) == "Instance" then
+                        sub.seen[tostring(inst) .. "|" .. dirLabel] = #log.Calls
+                    end
+                end
+            end
+            pcall(seed, C.shared.Logs.Outgoing, "Outgoing")
+            pcall(seed, C.shared.Logs.Incoming, "Incoming")
+            startLoop()
+            return {
+                status = "streaming",
+                device = DeviceProfile.kind,
+                filter = sub.name == "" and "*" or sub.name,
+                direction = sub.dir,
+            }
+        end)
+    end
+
+    -- ===== hot-reload (server pushes file source, we re-exec preserving state) =====
+    do
+        getgenv().__mcp_hr_state = getgenv().__mcp_hr_state or {}
+        Bridge:BindToType("hot-reload", function(data)
+            local source = data.source or ""
+            local label = data.label or "live"
+            local stateKey = data.stateKey or label
+            -- expose a stable state slot user scripts can stuff config into. survives reloads.
+            getgenv().__mcp_hr_state[stateKey] = getgenv().__mcp_hr_state[stateKey] or {}
+            getgenv().STATE = getgenv().__mcp_hr_state[stateKey]
+            local chunk, err = loadstring(source, "@" .. label)
+            if not chunk then
+                Bridge:PushEvent("hot-reload-applied", { label = label, ok = false, error = err })
+                return { status = "compile-error", error = err }
+            end
+            local ok, runErr = pcall(chunk)
+            Bridge:PushEvent("hot-reload-applied", {
+                label = label, ok = ok, error = ok and nil or tostring(runErr),
+                stateKey = stateKey,
+            })
+            if not ok then
+                return { status = "runtime-error", error = tostring(runErr) }
+            end
+            return { status = "applied", label = label }
+        end)
+    end
+
+    -- ===== find-anticheat (preset recon batch, throttled per-device) =====
+    do
+        Bridge:BindToType("find-anticheat", function(data)
+            local report = {
+                device = DeviceProfile.kind,
+                heartbeatConnections = {},
+                gcConfigHits = {},
+                scriptSignals = {},
+                suspiciousScripts = {},
+            }
+            local RS = cloneref(game:GetService("RunService"))
+
+            -- 1) heartbeat / steppped connections (AC commonly polls here)
+            for _, sig in {"Heartbeat", "Stepped", "RenderStepped"} do
+                local ok, conns = pcall(getconnections, RS[sig])
+                if ok and conns then
+                    local kept = {}
+                    for _, c in conns do
+                        if c.LuaConnection and c.Function and not (checkclosure and checkclosure(c.Function)) then
+                            local info = {}
+                            pcall(function()
+                                local d = debug.info(c.Function, "sl")
+                                info.source, info.line = d, nil
+                                info.short = debug.info(c.Function, "s")
+                                info.line = debug.info(c.Function, "l")
+                            end)
+                            table.insert(kept, info)
+                            if #kept >= 30 then break end
+                        end
+                    end
+                    report.heartbeatConnections[sig] = kept
+                end
+                task.wait(DeviceProfile.scanSleep)
+            end
+
+            -- 2) gc table scan for known AC config keys. chunked + paced.
+            local needles = { "WalkSpeed", "MaxWalkSpeed", "KickThreshold", "BanThreshold",
+                              "AntiCheat", "AntiExploit", "ExploitDetected", "FlagPlayer",
+                              "MaxSpeed", "TeleportThreshold", "SanityCheck" }
+            local needleSet = {}
+            for _, n in needles do needleSet[n] = true end
+            local processed = 0
+            local chunk = DeviceProfile.scanChunk
+            local function gcScan()
+                local gc = getgc(true)
+                for _, v in gc do
+                    processed += 1
+                    if processed % chunk == 0 then task.wait(DeviceProfile.scanSleep) end
+                    if typeof(v) == "table" then
+                        local hits
+                        for k, _ in v do
+                            if type(k) == "string" and needleSet[k] then
+                                hits = hits or {}
+                                table.insert(hits, k)
+                            end
+                        end
+                        if hits then
+                            table.insert(report.gcConfigHits, {
+                                keys = hits,
+                                size = #v,
+                            })
+                            if #report.gcConfigHits >= 25 then break end
+                        end
+                    end
+                end
+            end
+            pcall(gcScan)
+
+            -- 3) script name fingerprint
+            local sniffNames = { "anti", "exploit", "cheat", "sanity", "validator", "guard", "kick", "ban" }
+            for _, s in getscripts() do
+                local n = ""
+                pcall(function() n = string.lower(s.Name) end)
+                for _, needle in sniffNames do
+                    if string.find(n, needle, 1, true) then
+                        table.insert(report.suspiciousScripts, s:GetFullName())
+                        break
+                    end
+                end
+                if #report.suspiciousScripts >= 50 then break end
+            end
+
+            return report
+        end)
+    end
 
     Bridge:WaitForDisconnect()
 

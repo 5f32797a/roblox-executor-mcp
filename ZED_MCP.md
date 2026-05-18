@@ -39,5 +39,5 @@ Zed reads it on next assistant panel open. you can check with `zed: open log` if
 ## Roblox side
 
 ```lua
-loadstring(game:HttpGet("https://raw.githubusercontent.com/DexCodeSX/roblox-executor-mcp/refs/heads/main/ui.luau"))()
+loadstring(game:HttpGet("https://gitlab.com/DexCodeSX/roblox-executor-mcp/-/raw/main/ui.luau"))()
 ```

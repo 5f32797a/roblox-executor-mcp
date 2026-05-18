@@ -2,15 +2,15 @@
   <img src=".github/og.svg" alt="Roblox Executor MCP" width="900"/>
 </p>
 
-<h1 align="center">Roblox Executor MCP <sup><code>v3.0.0</code></sup></h1>
-<p align="center"><i>DexCodeSX fork. heavily rebuilt decompile pipeline, in game UI, version aware connector.</i></p>
+<h1 align="center">Roblox Executor MCP <sup><code>v3.1.0</code></sup></h1>
+<p align="center"><i>DexCodeSX fork. heavily rebuilt decompile pipeline, in game UI, version aware connector, push events, hot reload, device aware throttling.</i></p>
 
 <p align="center">
   <a href="#install"><img src="https://img.shields.io/badge/install-1m-8264ff?style=for-the-badge" alt="install"></a>
-  <a href="#new_in_v3"><img src="https://img.shields.io/badge/what's%20new-v3.0.0-50c8ff?style=for-the-badge" alt="whats new"></a>
+  <a href="#new_in_v3"><img src="https://img.shields.io/badge/what's%20new-v3.1.0-50c8ff?style=for-the-badge" alt="whats new"></a>
   <a href="#clients"><img src="https://img.shields.io/badge/mcp%20clients-8-22c55e?style=for-the-badge" alt="clients"></a>
   <a href="https://www.npmjs.com/package/roblox-mcp-server"><img src="https://img.shields.io/npm/v/roblox-mcp-server?style=for-the-badge&label=npm&color=cb3837" alt="npm"></a>
-  <a href="https://github.com/DexCodeSX/roblox-executor-mcp/actions"><img src="https://img.shields.io/github/actions/workflow/status/DexCodeSX/roblox-executor-mcp/ci.yml?style=for-the-badge&label=ci" alt="ci"></a>
+  <a href="https://gitlab.com/DexCodeSX/roblox-executor-mcp/-/pipelines"><img src="https://gitlab.com/DexCodeSX/roblox-executor-mcp/badges/main/pipeline.svg" alt="ci"></a>
 </p>
 
 ---
@@ -40,7 +40,43 @@ upstream by `notpoiu`. this fork rebuilds the decompile path end to end and adds
 
 ---
 
-## <a id="new_in_v3"></a>new in v3.0.0
+## <a id="new_in_v3"></a>new in v3.1.0
+
+### device aware throttling (anti crash/lag)
+
+connector now detects mobile / console / desktop on boot and tunes everything heavy.
+
+| profile  | upload batch | scan chunk | scan sleep | spy interval |
+|----------|--------------|------------|------------|--------------|
+| mobile   | 3            | 80         | 60ms       | 600ms        |
+| console  | 4            | 120        | 40ms       | 400ms        |
+| desktop  | 8            | 250        | 10ms       | 200ms        |
+
+decomp mapping, gc scans, spy polling all read from `DeviceProfile`. mobile and Xbox stop choking under the desktop tuned defaults.
+
+### push events instead of polling
+
+connector ↔ server bridge now carries outbound `event` messages. server fans them out over an SSE stream at `/api/events` (filter with `?kind=` and `?clientId=`).
+
+new MCP tool `subscribe-remote` flips a delta poller inside the connector. every new Cobalt remote call gets pushed as a `remote-call` event. agents stop hammering `get-remote-spy-logs` in a loop.
+
+### hot reload
+
+new MCP tool `hot-reload` ships a Luau chunk to the active client. state survives across reloads via `getgenv().STATE`. takes either inline `source` or a server local `filePath`.
+
+```lua
+-- inside your live script
+getgenv().STATE.counter = (getgenv().STATE.counter or 0) + 1
+print("reloaded", getgenv().STATE.counter)
+```
+
+### find-anticheat preset
+
+new MCP tool `find-anticheat` runs one batched AC recon: RunService listeners, gc table scan for known threshold keys (`KickThreshold`, `MaxWalkSpeed`, ...), script name fingerprint. every chunk paced by `DeviceProfile.scanSleep`. one call, full report.
+
+---
+
+## new in v3.0.0
 
 ### decompile pipeline that doesn't fail
 
@@ -80,7 +116,7 @@ PlayerModule and all CoreScripts now return clean Roblox source in under a secon
 new `ui.luau` ships a glassy connection panel. drop it in the executor:
 
 ```lua
-loadstring(game:HttpGet("https://raw.githubusercontent.com/DexCodeSX/roblox-executor-mcp/refs/heads/main/ui.luau"))()
+loadstring(game:HttpGet("https://gitlab.com/DexCodeSX/roblox-executor-mcp/-/raw/main/ui.luau"))()
 ```
 
 features:
@@ -121,7 +157,7 @@ npm install -g roblox-mcp-server
 from source:
 
 ```bash
-git clone https://github.com/DexCodeSX/roblox-executor-mcp
+git clone https://gitlab.com/DexCodeSX/roblox-executor-mcp
 cd roblox-executor-mcp
 npm install
 npm run build
@@ -163,14 +199,14 @@ writes the right config and prints the loader.
 simplest path, recommended:
 
 ```lua
-loadstring(game:HttpGet("https://raw.githubusercontent.com/DexCodeSX/roblox-executor-mcp/refs/heads/main/ui.luau"))()
+loadstring(game:HttpGet("https://gitlab.com/DexCodeSX/roblox-executor-mcp/-/raw/main/ui.luau"))()
 ```
 
 skip the UI, boot the connector directly:
 
 ```lua
 getgenv().BridgeURL = "your-bridge-url"
-loadstring(game:HttpGet("https://raw.githubusercontent.com/DexCodeSX/roblox-executor-mcp/refs/heads/main/connector.luau"))()
+loadstring(game:HttpGet("https://gitlab.com/DexCodeSX/roblox-executor-mcp/-/raw/main/connector.luau"))()
 ```
 
 options:

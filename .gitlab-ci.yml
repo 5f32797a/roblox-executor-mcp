@@ -1,0 +1,64 @@
+stages:
+  - lint
+  - build
+
+default:
+  image: node:22-alpine
+
+cache:
+  key: node-deps
+  paths:
+    - node_modules/
+
+# typecheck + build on every push/MR
+build:
+  stage: build
+  script:
+    - apk add --no-cache bash
+    - npm ci
+    - npx tsc --noEmit
+    - npm run build
+    - test -f dist/index.js
+    - test -f dist/decompile/orchestrator.js
+    - test -f dist/http/routes/api/decompile.js
+    - test -f dist/http/routes/api/version.js
+    - test -d dist/http/assets
+  rules:
+    - if: $CI_COMMIT_BRANCH == "main"
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+
+# luau parse check + version pin sanity
+luau:
+  stage: lint
+  image: ubuntu:24.04
+  before_script:
+    - apt-get update -qq && apt-get install -y -qq curl unzip ca-certificates >/dev/null
+    - curl -sSL -o luau.zip https://github.com/luau-lang/luau/releases/latest/download/luau-ubuntu.zip
+    - unzip -q -o luau.zip
+    - chmod +x luau luau-analyze luau-compile
+  script:
+    - ./luau-compile -O0 connector.luau > /dev/null
+    - ./luau-compile -O0 ui.luau > /dev/null
+    - grep -E 'CONNECTOR_VERSION\s*=\s*"[0-9]+\.[0-9]+\.[0-9]+"' ui.luau
+    - test $(wc -c < connector.luau) -gt 5000
+    - test $(wc -c < ui.luau) -gt 5000
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes: [connector.luau, ui.luau]
+    - if: $CI_COMMIT_BRANCH == "main"
+      changes: [connector.luau, ui.luau]
+
+# version sync gate: package.json connectorVersion must equal ui.luau CONNECTOR_VERSION
+version-sync:
+  stage: lint
+  script:
+    - apk add --no-cache grep
+    - PKG=$(node -p "require('./package.json').connectorVersion || require('./package.json').version")
+    - UI=$(grep -oE 'CONNECTOR_VERSION[[:space:]]*=[[:space:]]*"[0-9]+\.[0-9]+\.[0-9]+"' ui.luau | grep -oE '[0-9]+\.[0-9]+\.[0-9]+')
+    - echo "package.json $PKG / ui.luau $UI"
+    - test "$PKG" = "$UI"
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes: [package.json, ui.luau, connector.luau, README.md]
+    - if: $CI_COMMIT_BRANCH == "main"
+      changes: [package.json, ui.luau, connector.luau, README.md]

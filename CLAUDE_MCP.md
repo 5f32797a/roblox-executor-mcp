@@ -13,7 +13,7 @@ npm install -g roblox-mcp-server
 or local:
 
 ```bash
-git clone https://github.com/DexCodeSX/roblox-executor-mcp
+git clone https://gitlab.com/DexCodeSX/roblox-executor-mcp
 cd roblox-executor-mcp && npm install && npm run build
 # boot path: $(pwd)/dist/index.js
 ```
@@ -80,7 +80,7 @@ claude mcp list
 ## Roblox side
 
 ```lua
-loadstring(game:HttpGet("https://raw.githubusercontent.com/DexCodeSX/roblox-executor-mcp/refs/heads/main/ui.luau"))()
+loadstring(game:HttpGet("https://gitlab.com/DexCodeSX/roblox-executor-mcp/-/raw/main/ui.luau"))()
 ```
 
 paste the bridge URL into the panel. on the same machine that's `localhost:16384`. over a tunnel that's your `https://*.trycloudflare.com`.
