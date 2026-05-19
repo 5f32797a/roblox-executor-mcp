@@ -70,10 +70,6 @@ getgenv().STATE.counter = (getgenv().STATE.counter or 0) + 1
 print("reloaded", getgenv().STATE.counter)
 ```
 
-### find-anticheat preset
-
-new MCP tool `find-anticheat` runs one batched AC recon: RunService listeners, gc table scan for known threshold keys (`KickThreshold`, `MaxWalkSpeed`, ...), script name fingerprint. every chunk paced by `DeviceProfile.scanSleep`. one call, full report.
-
 ---
 
 ## new in v3.0.0
