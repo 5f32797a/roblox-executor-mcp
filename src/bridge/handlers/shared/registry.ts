@@ -101,7 +101,7 @@ export function formatActiveClientListForTool(): string {
     transport: c.transport,
   }));
 
-  return JSON.stringify(clientList, null, 2);
+  return JSON.stringify(clientList);
 }
 
 export function resolveTargetClient(clientId?: string): RobloxClient | null {

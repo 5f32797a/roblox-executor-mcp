@@ -2,12 +2,12 @@
   <img src=".github/og.svg" alt="Roblox Executor MCP" width="900"/>
 </p>
 
-<h1 align="center">Roblox Executor MCP <sup><code>v3.1.0</code></sup></h1>
+<h1 align="center">Roblox Executor MCP <sup><code>v3.1.2</code></sup></h1>
 <p align="center"><i>DexCodeSX fork. heavily rebuilt decompile pipeline, in game UI, version aware connector, push events, hot reload, device aware throttling.</i></p>
 
 <p align="center">
   <a href="#install"><img src="https://img.shields.io/badge/install-1m-8264ff?style=for-the-badge" alt="install"></a>
-  <a href="#new_in_v3"><img src="https://img.shields.io/badge/what's%20new-v3.1.0-50c8ff?style=for-the-badge" alt="whats new"></a>
+  <a href="#new_in_v3"><img src="https://img.shields.io/badge/what's%20new-v3.1.2-50c8ff?style=for-the-badge" alt="whats new"></a>
   <a href="#clients"><img src="https://img.shields.io/badge/mcp%20clients-8-22c55e?style=for-the-badge" alt="clients"></a>
   <a href="https://www.npmjs.com/package/roblox-mcp-server"><img src="https://img.shields.io/npm/v/roblox-mcp-server?style=for-the-badge&label=npm&color=cb3837" alt="npm"></a>
   <a href="https://gitlab.com/DexCodeSX/roblox-executor-mcp/-/pipelines"><img src="https://gitlab.com/DexCodeSX/roblox-executor-mcp/badges/main/pipeline.svg" alt="ci"></a>
@@ -40,7 +40,22 @@ upstream by `notpoiu`. this fork rebuilds the decompile path end to end and adds
 
 ---
 
-## <a id="new_in_v3"></a>new in v3.1.0
+## <a id="new_in_v3"></a>new in v3.1.2
+
+### token-safe MCP responses
+
+every tool call used to dump pretty-printed Lua with a `{ "value", n = 1 }` envelope. on a 200k context that adds up fast. v3.1.2:
+
+- connector serializes compact, no `Prettify`, no `n = 1` array tail for single-value returns
+- server-side `tokensafe()` post-filter strips legacy envelopes from older connectors and hard-caps each response at 12000 chars with a clean truncation footer
+- `list-clients` JSON dropped from pretty to compact (4-5x smaller payload)
+- default limits trimmed:
+  - `script-grep` `limit` 50 → 20, `maxMatchesPerScript` 20 → 5, `contextLines` 2 → 1
+  - `dump-visible-ui` `maxItems` 500 → 150
+  - `get-console-output`, `search-instances`, `get-remote-spy-logs` limit 50 → 25
+  - `get-descendants-tree` `maxChildren` 50 → 20
+
+bump the per-tool limit explicitly when you actually need the breadth, otherwise the new defaults already cover 90% of asks for a fraction of the tokens.
 
 ### device aware throttling (anti crash/lag)
 

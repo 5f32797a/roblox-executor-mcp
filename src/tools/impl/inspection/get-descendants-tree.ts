@@ -31,10 +31,10 @@ export default function register(server: McpServer): void {
         maxChildren: z
           .number()
           .describe(
-            "Maximum number of children to show per node (default: 50). Prevents overwhelming output for large containers."
+            "Maximum number of children to show per node (default: 20). Prevents overwhelming output for large containers."
           )
           .optional()
-          .default(50),
+          .default(20),
       }),
     },
     async ({ root, maxDepth, classFilter, maxChildren }) =>

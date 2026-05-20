@@ -145,19 +145,19 @@ export default function register(server: McpServer): void {
           ),
         limit: z
           .number()
-          .describe("Maximum number of scripts to return results from (default: 50)")
-          .optional()
-          .default(50),
-        contextLines: z
-          .number()
-          .describe("Number of lines of context to show before and after each match (default: 2)")
-          .optional()
-          .default(2),
-        maxMatchesPerScript: z
-          .number()
-          .describe("Maximum number of matches to return per script (default: 20)")
+          .describe("Maximum number of scripts to return results from (default: 20, was 50). Bump if you need wider coverage.")
           .optional()
           .default(20),
+        contextLines: z
+          .number()
+          .describe("Number of lines of context to show before and after each match (default: 1, was 2). Set 0 to drop context entirely.")
+          .optional()
+          .default(1),
+        maxMatchesPerScript: z
+          .number()
+          .describe("Maximum number of matches to return per script (default: 5, was 20). Bump for exhaustive listing.")
+          .optional()
+          .default(5),
         maxResults: z
           .number()
           .describe(

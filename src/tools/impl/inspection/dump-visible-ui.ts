@@ -25,9 +25,9 @@ export default function register(server: McpServer): void {
           .int()
           .min(1)
           .max(2000)
-          .describe("Cap on returned elements. Default 500.")
+          .describe("Cap on returned elements. Default 150. Bump for full dumps.")
           .optional()
-          .default(500),
+          .default(150),
         textPreviewLen: z
           .number()
           .int()

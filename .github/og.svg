@@ -52,54 +52,15 @@
 
   <rect x="0" y="0" width="1200" height="3" fill="url(#accentLine)"/>
 
-  <!-- logo: rounded tile with a clean lightning bolt mark -->
   <g transform="translate(80, 90)">
     <rect width="84" height="84" rx="22" fill="url(#logoGrad)"/>
     <rect x="2" y="2" width="80" height="40" rx="20" fill="url(#logoShine)"/>
-    <!-- lightning bolt, geometrically clean, no text -->
     <path d="M 46 16 L 28 48 L 40 48 L 36 68 L 56 38 L 44 38 L 48 16 Z"
           fill="#ffffff" filter="url(#softGlow)"/>
   </g>
 
-  <text x="190" y="125" font-family="ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif" font-size="22" font-weight="700" fill="#8264ff" letter-spacing="6">ROBLOX EXECUTOR MCP</text>
-  <text x="190" y="160" font-family="ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif" font-size="16" fill="#9090b0" letter-spacing="1">DexCodeSX fork · server side decompile · device aware connector</text>
+  <text x="190" y="140" font-family="ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif" font-size="22" font-weight="700" fill="#8264ff" letter-spacing="6">ROBLOX EXECUTOR MCP</text>
 
-  <text x="80" y="290" font-family="ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif" font-size="76" font-weight="800" fill="url(#titleGrad)">Bridge your executor</text>
-  <text x="80" y="370" font-family="ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif" font-size="76" font-weight="800" fill="url(#titleGrad)">to anything that thinks.</text>
-
-  <text x="80" y="430" font-family="ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif" font-size="22" fill="#a8a8c8">Push events · hot reload · anti cheat recon · decompile race · cache that never forgets</text>
-
-  <g transform="translate(80, 490)" font-family="ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif" font-size="16" font-weight="600">
-    <g transform="translate(0, 0)">
-      <rect width="180" height="44" rx="22" fill="#1a1a26" stroke="#3a3a5c" stroke-width="1"/>
-      <circle cx="22" cy="22" r="5" fill="#8264ff"/>
-      <text x="38" y="28" fill="#d8d8f0">SHA384 cache</text>
-    </g>
-    <g transform="translate(196, 0)">
-      <rect width="200" height="44" rx="22" fill="#1a1a26" stroke="#3a3a5c" stroke-width="1"/>
-      <circle cx="22" cy="22" r="5" fill="#50c8ff"/>
-      <text x="38" y="28" fill="#d8d8f0">Provider race</text>
-    </g>
-    <g transform="translate(416, 0)">
-      <rect width="220" height="44" rx="22" fill="#1a1a26" stroke="#3a3a5c" stroke-width="1"/>
-      <circle cx="22" cy="22" r="5" fill="#50e8a0"/>
-      <text x="38" y="28" fill="#d8d8f0">SSE push events</text>
-    </g>
-    <g transform="translate(656, 0)">
-      <rect width="200" height="44" rx="22" fill="#1a1a26" stroke="#3a3a5c" stroke-width="1"/>
-      <circle cx="22" cy="22" r="5" fill="#ffb840"/>
-      <text x="38" y="28" fill="#d8d8f0">Hot reload</text>
-    </g>
-    <g transform="translate(876, 0)">
-      <rect width="220" height="44" rx="22" fill="#1a1a26" stroke="#3a3a5c" stroke-width="1"/>
-      <circle cx="22" cy="22" r="5" fill="#ff5b9b"/>
-      <text x="38" y="28" fill="#d8d8f0">Device aware</text>
-    </g>
-  </g>
-
-  <g transform="translate(960, 90)" font-family="ui-sans-serif, monospace" font-size="11" fill="#5c5c80">
-    <text x="0" y="0">// 33 MCP tools</text>
-    <text x="0" y="18">// mobile · console · desktop</text>
-    <text x="0" y="36">// identity 8</text>
-  </g>
+  <text x="80" y="320" font-family="ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif" font-size="76" font-weight="800" fill="url(#titleGrad)">Bridge your executor</text>
+  <text x="80" y="400" font-family="ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif" font-size="76" font-weight="800" fill="url(#titleGrad)">to anything that thinks.</text>
 </svg>

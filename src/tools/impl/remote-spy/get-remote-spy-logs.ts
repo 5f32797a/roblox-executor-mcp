@@ -23,9 +23,9 @@ export default function register(server: McpServer): void {
           .optional(),
         limit: z
           .number()
-          .describe("Maximum number of remote logs to return (default: 50)")
+          .describe("Maximum number of remote logs to return (default: 25)")
           .optional()
-          .default(50),
+          .default(25),
         maxCallsPerRemote: z
           .number()
           .describe("Maximum number of recent calls to return per remote (default: 5)")

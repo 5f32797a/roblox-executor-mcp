@@ -12,9 +12,9 @@ export default function register(server: McpServer): void {
       inputSchema: z.object({
         limit: z
           .number()
-          .describe("Maximum number of results to return (default: 50, to avoid overwhelming output)")
+          .describe("Maximum number of results to return (default: 25, to avoid overwhelming output)")
           .optional()
-          .default(50),
+          .default(25),
         logsOrder: z
           .enum(["NewestFirst", "OldestFirst"])
           .describe("The order of the logs to return (default: NewestFirst)")

@@ -260,15 +260,24 @@ local BaseBridge = {}; do
             }
         end
         
-        local output = message
-        if typeof(output) ~= "table" then
-            output = { output }
+        -- token-safe response. unwrap single-value returns (no { "x", n = 1 } envelope),
+        -- compact serialize (no prettify) for everything else.
+        local function encodeTight(v)
+            if typeof(v) == "string" then return v end
+            if typeof(v) ~= "table" then return tostring(v) end
+            return LuaEncode(v, { Prettify = false })
         end
-    
+
+        local out
+        if typeof(message) == "table" then
+            -- common case: handler returned a status table. encode compact.
+            out = encodeTight(message)
+        else
+            out = encodeTight(message)
+        end
+
         return {
-            output = LuaEncode(output, {
-                Prettify = true
-            }),
+            output = out,
             success = true,
             id = id
         }

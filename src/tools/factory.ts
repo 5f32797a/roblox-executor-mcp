@@ -109,6 +109,27 @@ export interface SendAndWaitOptions {
   failureField?: "output" | "error";
   failureMessage?: (response: RobloxResponse | undefined) => string;
   successMessage?: (response: RobloxResponse) => string;
+  /** Max chars in the returned text. Default 12000. Set 0 to disable. */
+  maxChars?: number;
+}
+
+// Defensive normalization on the way back out. Strips the legacy
+// `{ "value", n = 1 }` envelope older connectors emit, kills useless leading/trailing
+// whitespace, hard-caps response size with a clear truncation footer.
+const DEFAULT_MAX_CHARS = 12000;
+export function tokensafe(text: string, maxChars = DEFAULT_MAX_CHARS): string {
+  if (!text) return text;
+  // unwrap "{\n    \"...\",\n    n = 1\n}" style payloads
+  const single = text.match(/^\{\s*(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)')\s*,?\s*n\s*=\s*1\s*\}$/s);
+  if (single) {
+    text = (single[1] ?? single[2] ?? "").replace(/\\"/g, '"').replace(/\\n/g, "\n");
+  }
+  text = text.trim();
+  if (maxChars > 0 && text.length > maxChars) {
+    const cut = Math.max(0, maxChars - 80);
+    text = text.slice(0, cut) + `\n... [truncated, ${text.length - cut} chars dropped to save tokens]`;
+  }
+  return text;
 }
 
 /**
@@ -144,8 +165,9 @@ export async function sendAndWait(options: SendAndWaitOptions): Promise<ToolText
     return { content: [{ type: "text", text }] };
   }
 
-  const text =
+  const raw =
     options.successMessage?.(response) ?? (response.output as string);
+  const text = tokensafe(raw, options.maxChars);
   return { content: [{ type: "text", text }] };
 }
 
