@@ -1062,7 +1062,21 @@ while true do
 
     Bridge:BindToType("execute", function(data)
         setthreadidentity(8)
-        loadstring(data.source)()
+        local chunk = data.name or "mcp-execute"
+        local fn, compileErr = loadstring(data.source, chunk)
+        if not fn then
+            task.defer(error, `[mcp:{chunk}] compile error: {compileErr}`, 0)
+            return
+        end
+        task.spawn(function()
+            setthreadidentity(8)
+            local ok, runErr = xpcall(fn, function(e)
+                return debug.traceback(`[mcp:{chunk}] {e}`, 2)
+            end)
+            if not ok then
+                task.defer(error, runErr, 0)
+            end
+        end)
     end)
 
     Bridge:BindToType("get-console-output", function(data)
@@ -1089,9 +1103,21 @@ while true do
 
     Bridge:BindToType("get-data-by-code", function(data)
         setthreadidentity(8)
-        local dataOutput = table.pack(loadstring(data.source)())
-
-        return dataOutput
+        local chunk = data.name or "mcp-get-data"
+        local fn, compileErr = loadstring(data.source, chunk)
+        if not fn then
+            return { __mcpError = true, kind = "compile", message = compileErr, chunk = chunk }
+        end
+        local packed
+        local ok, runErr = xpcall(function()
+            packed = table.pack(fn())
+        end, function(e)
+            return debug.traceback(`[mcp:{chunk}] {e}`, 2)
+        end)
+        if not ok then
+            return { __mcpError = true, kind = "runtime", message = runErr, chunk = chunk }
+        end
+        return packed
     end)
 
     Bridge:BindToTypeRaw("get-script-content", function(data)

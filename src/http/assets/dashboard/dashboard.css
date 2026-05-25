@@ -1243,9 +1243,53 @@ body {
     .server-stats { grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); }
 }
 @media (max-width: 680px) {
+    /* topbar collapses, sidebar gone, content goes full width */
+    .topbar { grid-template-columns: 1fr auto; height: 52px; }
+    .topbar-left { display: none; }
+    .topbar-center { padding: 0 12px; }
+    .topbar-right { padding: 0 8px; gap: 4px; }
+    .topbar-section { font-size: 12px; }
+    .client-selector-name { max-width: 90px; font-size: 12px; }
+
     .sidebar { display: none; }
-    .main-content { flex-basis: 100%; width: 100%; margin-left: 0; }
+    .main-content { flex-basis: 100%; width: 100%; margin-left: 0; padding-bottom: 72px; }
     .overview-cards { grid-template-columns: 1fr; }
+
+    /* tighter spacing on phones, content was crammed at 16px */
+    .page-content, .scripts-page, .tools-page { padding: 12px; }
+    .card, .tool-card, .stat-card { padding: 12px; border-radius: 10px; }
+    .card-title, .section-title { font-size: 14px; }
+    .stat-value { font-size: 20px; }
+
+    /* dropdown was 300px hardcoded, overflowed on 360px phones */
+    .client-dropdown { left: 8px; right: 8px; width: auto; max-width: calc(100vw - 16px); }
+
+    /* logs table column widths are wrong for narrow viewports */
+    .logs-table-header, .logs-row { grid-template-columns: 90px 60px 1fr !important; font-size: 11px; }
+
+    /* hit targets, 6px scrollbars are unusable with fingers */
+    button, .tools-list-item, .sidebar-item, .client-dropdown-item { min-height: 40px; }
+    ::-webkit-scrollbar { width: 10px; }
+
+    /* modal dialog was 20px-padded overlay on tiny screens, becomes a full sheet */
+    .modal-overlay { padding: 8px; align-items: flex-end; }
+    .modal-dialog { width: 100%; max-width: 100%; border-radius: 16px 16px 0 0; }
+
+    /* code blocks shrink */
+    pre, code, .code-block { font-size: 11px; }
+}
+/* phone landscape and tiny phones */
+@media (max-width: 380px) {
+    .topbar-section { display: none; }
+    .stat-value { font-size: 18px; }
+    .page-content, .scripts-page, .tools-page { padding: 8px; }
+}
+/* touch-only devices, regardless of width */
+@media (hover: none) and (pointer: coarse) {
+    /* kill hover transforms that look broken on tap */
+    .tools-list-item:hover, .card:hover, .no-client-card:hover { transform: none; }
+    /* tap target floor */
+    .sidebar-item, .tools-list-item, .client-dropdown-item, button { min-height: 40px; }
 }
 
 /* ── Modal / Dialog (Shadcn style) ───────────────────────── */

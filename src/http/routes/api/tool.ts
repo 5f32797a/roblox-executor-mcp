@@ -265,16 +265,16 @@ export async function POST(req: IncomingMessage, res: ServerResponse): Promise<v
     }
 
     // ── Client-dispatched tools ───────────────────────────────────────────────
-    const dispatchTypes: Record<string, string> = {
+    const dispatchTypes = {
       "get-data-by-code": "get-data-by-code",
       "execute": "execute",
       "search-instances": "search-instances",
       "get-console-output": "get-console-output",
       "get-descendants-tree": "get-descendants-tree",
       "get-game-info": "get-game-info",
-    };
+    } as const satisfies Record<string, string>;
 
-    const robloxType = dispatchTypes[type];
+    const robloxType = dispatchTypes[type as keyof typeof dispatchTypes];
     if (!robloxType) return jsonErr(res, `Unknown tool type: ${type}`);
 
     // Build data for the client
@@ -285,11 +285,17 @@ export async function POST(req: IncomingMessage, res: ServerResponse): Promise<v
       if (!code) return jsonErr(res, "Missing 'code' parameter.");
       const timeout = Math.min(Math.max(Number(params.timeout) || 15000, 1000), 120000);
       data.source = `setthreadidentity(8);${code}`;
+      data.name = "mcp-dashboard";
       const callId = SendArbitraryDataToClient(robloxType, data, undefined, target.clientId);
       if (!callId) return jsonErr(res, "Failed to dispatch to client.");
       if (callId === "INVALID_CLIENT") return jsonErr(res, "Invalid client.");
       const response = await GetResponseOfIdFromClient(callId, timeout);
       if (response.error) return jsonOk(res, { result: `Error: ${response.error}` });
+      const out = response.output as unknown;
+      if (out && typeof out === "object" && (out as Record<string, unknown>).__mcpError) {
+        const err = out as { kind?: string; message?: string };
+        return jsonOk(res, { result: `[${err.kind ?? "error"}] ${err.message ?? "(no message)"}` });
+      }
       return jsonOk(res, { result: response.output ?? "No output returned." });
     }
 
@@ -297,6 +303,7 @@ export async function POST(req: IncomingMessage, res: ServerResponse): Promise<v
       const code = params.code as string;
       if (!code) return jsonErr(res, "Missing 'code' parameter.");
       data.source = `setthreadidentity(8);${code}`;
+      data.name = "mcp-dashboard";
       const callId = SendArbitraryDataToClient(robloxType, data, undefined, target.clientId);
       if (!callId) return jsonErr(res, "Failed to dispatch to client.");
       if (callId === "INVALID_CLIENT") return jsonErr(res, "Invalid client.");

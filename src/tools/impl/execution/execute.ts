@@ -23,7 +23,7 @@ export default function register(server: McpServer): void {
       console.error(`Executing code in thread ${threadContext}...`);
       return sendFireAndForget({
         type: "execute",
-        data: { source: `setthreadidentity(${threadContext})\n${code}` },
+        data: { source: `setthreadidentity(${threadContext})\n${code}`, name: "mcp-execute" },
         successMessage: `Code has been scheduled to be run in thread context ${threadContext}.`,
       });
     }

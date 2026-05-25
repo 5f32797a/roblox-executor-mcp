@@ -4,7 +4,7 @@
 -- settings drawer (websocket / decomp toggles), live event log, animated open/close.
 -- icons are rbxassetid (Lucide pack).
 
-local CONNECTOR_VERSION = "3.1.2"
+local CONNECTOR_VERSION = "3.1.3"
 local CONNECTOR_LOADER  = "https://gitlab.com/DexCodeSX/roblox-executor-mcp/-/raw/main/connector.luau"
 
 local TweenService = game:GetService("TweenService")
