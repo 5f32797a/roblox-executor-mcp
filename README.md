@@ -2,12 +2,12 @@
   <img src=".github/og.svg" alt="Roblox Executor MCP" width="900"/>
 </p>
 
-<h1 align="center">Roblox Executor MCP <sup><code>v3.1.2</code></sup></h1>
+<h1 align="center">Roblox Executor MCP <sup><code>v3.1.3</code></sup></h1>
 <p align="center"><i>DexCodeSX fork. heavily rebuilt decompile pipeline, in game UI, version aware connector, push events, hot reload, device aware throttling.</i></p>
 
 <p align="center">
   <a href="#install"><img src="https://img.shields.io/badge/install-1m-8264ff?style=for-the-badge" alt="install"></a>
-  <a href="#new_in_v3"><img src="https://img.shields.io/badge/what's%20new-v3.1.2-50c8ff?style=for-the-badge" alt="whats new"></a>
+  <a href="#new_in_v3"><img src="https://img.shields.io/badge/what's%20new-v3.1.3-50c8ff?style=for-the-badge" alt="whats new"></a>
   <a href="#clients"><img src="https://img.shields.io/badge/mcp%20clients-8-22c55e?style=for-the-badge" alt="clients"></a>
   <a href="https://www.npmjs.com/package/roblox-mcp-server"><img src="https://img.shields.io/npm/v/roblox-mcp-server?style=for-the-badge&label=npm&color=cb3837" alt="npm"></a>
   <a href="https://gitlab.com/DexCodeSX/roblox-executor-mcp/-/pipelines"><img src="https://gitlab.com/DexCodeSX/roblox-executor-mcp/badges/main/pipeline.svg" alt="ci"></a>
@@ -40,7 +40,25 @@ upstream by `notpoiu`. this fork rebuilds the decompile path end to end and adds
 
 ---
 
-## <a id="new_in_v3"></a>new in v3.1.2
+## <a id="new_in_v3"></a>new in v3.1.3
+
+### execute + get-data-by-code errors actually surface
+
+`loadstring(data.source)()` used to swallow both compile and runtime errors. now the connector compiles first, surfaces syntax failures via `task.defer(error, ...)`, wraps runtime in `xpcall` with traceback, and tags every error with a chunk name (`[mcp:mcp-execute]`, `[mcp:mcp-dashboard]`) so you can tell mcp scripts apart from game scripts in the dev console.
+
+`get-data-by-code` returns a `{__mcpError, kind, message}` envelope on failure. both the MCP tool path and the dashboard route unwrap it into a readable `[compile] ...` or `[runtime] ...` line instead of dumping JSON.
+
+### dashboard is now mobile aware
+
+added breakpoints for ≤680px and ≤380px. topbar collapses, sidebar swaps to bottom padding, full-sheet modals on phones, 40px min tap targets on touch-only devices, dropdown stops overflowing 360px viewports. tested on Termux + Chrome at 412x915.
+
+### smaller npm tarball
+
+dropped 80+ `.d.ts` files nobody imports (this is a bin, not a lib), minified dashboard css/js/html with esbuild, guarded the `prepare` script so end users don't rebuild on install. 183 files → 97, dashboard assets 152 KB → 107 KB.
+
+---
+
+## new in v3.1.2
 
 ### token-safe MCP responses
 
