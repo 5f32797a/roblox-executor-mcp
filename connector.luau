@@ -1842,6 +1842,13 @@ while true do
         if action == "start" then
             local source = data.getter
             if not source then return { status = "missing-getter" } end
+            local hotBlocklist = {
+                [print] = "print", [warn] = "warn", [error] = "error",
+                [pcall] = "pcall", [xpcall] = "xpcall", [tostring] = "tostring",
+                [tonumber] = "tonumber", [type] = "type", [typeof] = "typeof",
+                [require] = "require", [task.wait] = "task.wait",
+                [task.spawn] = "task.spawn", [task.defer] = "task.defer",
+            }
             setthreadidentity(8)
             local getterFn, gerr = loadstring("return " .. source, "spy-getter")
             if not getterFn then return { status = "compile-error", error = gerr } end
@@ -1849,13 +1856,16 @@ while true do
             if not ok or typeof(target) ~= "function" then
                 return { status = "bad-target", error = tostring(target) }
             end
+            if hotBlocklist[target] then
+                return { status = "blocked", reason = "refusing to hook hot global '" .. hotBlocklist[target] .. "', would deadlock the connector" }
+            end
             local id = tostring(target):gsub("function: ", "")
             if spies[id] then return { status = "already-hooked", id = id } end
             local spy = { fn = target, calls = 0, log = {}, hooked = true }
             local maxLog = 50
             spy.original = hookfunction(target, newcclosure(function(...)
                 spy.calls = spy.calls + 1
-                if #spy.log < maxLog then
+                if #spy.log < maxLog and not checkcaller() then
                     local args = {...}
                     local snap = {}
                     for i, v in ipairs(args) do

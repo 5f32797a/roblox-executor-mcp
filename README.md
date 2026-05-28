@@ -2,12 +2,12 @@
   <img src=".github/og.svg" alt="Roblox Executor MCP" width="900"/>
 </p>
 
-<h1 align="center">Roblox Executor MCP <sup><code>v3.1.5</code></sup></h1>
+<h1 align="center">Roblox Executor MCP <sup><code>v3.1.6</code></sup></h1>
 <p align="center"><i>DexCodeSX fork. heavily rebuilt decompile pipeline, in game UI, version aware connector, push events, hot reload, device aware throttling.</i></p>
 
 <p align="center">
   <a href="#install"><img src="https://img.shields.io/badge/install-1m-8264ff?style=for-the-badge" alt="install"></a>
-  <a href="#new_in_v3"><img src="https://img.shields.io/badge/what's%20new-v3.1.5-50c8ff?style=for-the-badge" alt="whats new"></a>
+  <a href="#new_in_v3"><img src="https://img.shields.io/badge/what's%20new-v3.1.6-50c8ff?style=for-the-badge" alt="whats new"></a>
   <a href="#clients"><img src="https://img.shields.io/badge/mcp%20clients-8-22c55e?style=for-the-badge" alt="clients"></a>
   <a href="https://www.npmjs.com/package/roblox-mcp-server"><img src="https://img.shields.io/npm/v/roblox-mcp-server?style=for-the-badge&label=npm&color=cb3837" alt="npm"></a>
   <a href="https://gitlab.com/DexCodeSX/roblox-executor-mcp/-/pipelines"><img src="https://gitlab.com/DexCodeSX/roblox-executor-mcp/badges/main/pipeline.svg" alt="ci"></a>
@@ -40,7 +40,24 @@ upstream by `notpoiu`. this fork rebuilds the decompile path end to end and adds
 
 ---
 
-## <a id="new_in_v3"></a>new in v3.1.5
+## <a id="new_in_v3"></a>new in v3.1.6
+
+### hydroxide-spy-closure hot global blocklist
+
+`hookfunction(print, ...)` and friends recurse through the spy log builder (`tostring` calls print, print calls hook, hook calls tostring) and deadlock the connector inside `task.wait(15000)`. now refused at the source with a `{status="blocked"}` response. blocked targets: print, warn, error, pcall, xpcall, tostring, tonumber, type, typeof, require, task.wait, task.spawn, task.defer.
+
+spy log builder also added a `not checkcaller()` guard so executor-side tostrings don't log themselves.
+
+### bundler fixes for the hydroxide release
+
+- ohaux.lua dropped from the inlined section (it has a top-level `return aux` that breaks chunk concatenation, and UpvalueScanner fetches it at runtime anyway)
+- `import("rbxassetid://...")` falls through to `game:GetObjects` so the UI asset resolves
+
+both shipped as v1.0.1 and v1.0.2 on the MC-Hydroxide release branch.
+
+---
+
+## new in v3.1.5
 
 ### hydroxide MCP tools
 
