@@ -29,6 +29,12 @@ import registerScreenshotWindow from "./impl/windows/screenshot-window.js";
 import registerListRobloxWindows from "./impl/windows/list-roblox-windows.js";
 import registerDumpVisibleUi from "./impl/inspection/dump-visible-ui.js";
 
+import registerEnsureHydroxide from "./impl/hydroxide/ensure-hydroxide.js";
+import registerScanUpvalues from "./impl/hydroxide/scan-upvalues.js";
+import registerScanConstants from "./impl/hydroxide/scan-constants.js";
+import registerListModules from "./impl/hydroxide/list-modules.js";
+import registerSpyClosure from "./impl/hydroxide/spy-closure.js";
+
 export function registerAllTools(server: McpServer): void {
   registerSetActiveClient(server);
 
@@ -60,4 +66,10 @@ export function registerAllTools(server: McpServer): void {
   registerScreenshotWindow(server);
   registerListRobloxWindows(server);
   registerDumpVisibleUi(server);
+
+  registerEnsureHydroxide(server);
+  registerScanUpvalues(server);
+  registerScanConstants(server);
+  registerListModules(server);
+  registerSpyClosure(server);
 }

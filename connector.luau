@@ -1729,6 +1729,148 @@ while true do
         end)
     end
 
+    Bridge:BindToType("ensure-hydroxide", function(data)
+        if getgenv().oh then
+            return { status = "already_loaded" }
+        end
+        local url = data.url or "https://gitlab.com/DexCodeSX/MC-Hydroxide/-/raw/release/hydroxide.lua"
+        local ok, err = pcall(function()
+            loadstring(game:HttpGet(url), "hydroxide")()
+        end)
+        if not ok then
+            return { status = "error", error = tostring(err) }
+        end
+        local deadline = os.clock() + 5
+        while not getgenv().oh and os.clock() < deadline do task.wait(0.05) end
+        return { status = getgenv().oh and "loaded" or "no-oh-global", url = url }
+    end)
+
+    Bridge:BindToType("hydroxide-scan-upvalues", function(data)
+        if not getgenv().oh then return { status = "not-loaded" } end
+        local query = (data.query or ""):lower()
+        local limit = tonumber(data.limit) or 25
+        local out = {}
+        for _, fn in getgc() do
+            if typeof(fn) == "function" and not checkclosure(fn) then
+                local ok, ups = pcall(getupvalues, fn)
+                if ok and ups then
+                    for i, v in pairs(ups) do
+                        local typ = typeof(v)
+                        local repr = typ == "string" and v or tostring(v)
+                        if query == "" or repr:lower():find(query, 1, true) or typ:lower():find(query, 1, true) then
+                            local info = debug.getinfo(fn) or {}
+                            table.insert(out, {
+                                index = i, type = typ, value = repr:sub(1, 120),
+                                source = info.source, line = info.currentline, name = info.name,
+                            })
+                            if #out >= limit then break end
+                        end
+                    end
+                end
+            end
+            if #out >= limit then break end
+        end
+        return { count = #out, results = out }
+    end)
+
+    Bridge:BindToType("hydroxide-scan-constants", function(data)
+        if not getgenv().oh then return { status = "not-loaded" } end
+        local query = (data.query or ""):lower()
+        local limit = tonumber(data.limit) or 25
+        local out = {}
+        for _, fn in getgc() do
+            if typeof(fn) == "function" and not checkclosure(fn) then
+                local ok, consts = pcall(getconstants, fn)
+                if ok and consts then
+                    for i, v in pairs(consts) do
+                        local typ = typeof(v)
+                        local repr = tostring(v)
+                        if query == "" or repr:lower():find(query, 1, true) then
+                            local info = debug.getinfo(fn) or {}
+                            table.insert(out, {
+                                index = i, type = typ, value = repr:sub(1, 120),
+                                source = info.source, line = info.currentline,
+                            })
+                            if #out >= limit then break end
+                        end
+                    end
+                end
+            end
+            if #out >= limit then break end
+        end
+        return { count = #out, results = out }
+    end)
+
+    Bridge:BindToType("hydroxide-list-modules", function(data)
+        local query = (data.query or ""):lower()
+        local limit = tonumber(data.limit) or 50
+        local out = {}
+        for _, m in getloadedmodules() do
+            local full = m:GetFullName()
+            if query == "" or full:lower():find(query, 1, true) then
+                table.insert(out, { path = full, name = m.Name, debugId = m:GetDebugId() })
+                if #out >= limit then break end
+            end
+        end
+        return { count = #out, results = out }
+    end)
+
+    if not getgenv().__mcpClosureSpies then getgenv().__mcpClosureSpies = {} end
+    Bridge:BindToType("hydroxide-spy-closure", function(data)
+        local action = data.action or "list"
+        local spies = getgenv().__mcpClosureSpies
+        if action == "list" then
+            local out = {}
+            for id, s in pairs(spies) do
+                table.insert(out, { id = id, calls = s.calls, hooked = s.hooked })
+            end
+            return { count = #out, results = out }
+        end
+        if action == "stop" and data.id then
+            local s = spies[data.id]
+            if s and s.original then
+                pcall(restorefunction, s.fn)
+            end
+            spies[data.id] = nil
+            return { status = "stopped", id = data.id }
+        end
+        if action == "logs" and data.id then
+            local s = spies[data.id]
+            if not s then return { status = "not-found" } end
+            return { count = #s.log, results = s.log }
+        end
+        if action == "start" then
+            local source = data.getter
+            if not source then return { status = "missing-getter" } end
+            setthreadidentity(8)
+            local getterFn, gerr = loadstring("return " .. source, "spy-getter")
+            if not getterFn then return { status = "compile-error", error = gerr } end
+            local ok, target = pcall(getterFn)
+            if not ok or typeof(target) ~= "function" then
+                return { status = "bad-target", error = tostring(target) }
+            end
+            local id = tostring(target):gsub("function: ", "")
+            if spies[id] then return { status = "already-hooked", id = id } end
+            local spy = { fn = target, calls = 0, log = {}, hooked = true }
+            local maxLog = 50
+            spy.original = hookfunction(target, newcclosure(function(...)
+                spy.calls = spy.calls + 1
+                if #spy.log < maxLog then
+                    local args = {...}
+                    local snap = {}
+                    for i, v in ipairs(args) do
+                        snap[i] = tostring(v):sub(1, 80)
+                    end
+                    table.insert(spy.log, { t = os.clock(), args = snap })
+                end
+                return spy.original(...)
+            end))
+            spies[id] = spy
+            return { status = "hooked", id = id }
+        end
+        return { status = "unknown-action", action = action }
+    end)
+
     Bridge:WaitForDisconnect()
 
     if ActiveBridge == Bridge then

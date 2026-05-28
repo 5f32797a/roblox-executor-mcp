@@ -2,12 +2,12 @@
   <img src=".github/og.svg" alt="Roblox Executor MCP" width="900"/>
 </p>
 
-<h1 align="center">Roblox Executor MCP <sup><code>v3.1.4</code></sup></h1>
+<h1 align="center">Roblox Executor MCP <sup><code>v3.1.5</code></sup></h1>
 <p align="center"><i>DexCodeSX fork. heavily rebuilt decompile pipeline, in game UI, version aware connector, push events, hot reload, device aware throttling.</i></p>
 
 <p align="center">
   <a href="#install"><img src="https://img.shields.io/badge/install-1m-8264ff?style=for-the-badge" alt="install"></a>
-  <a href="#new_in_v3"><img src="https://img.shields.io/badge/what's%20new-v3.1.4-50c8ff?style=for-the-badge" alt="whats new"></a>
+  <a href="#new_in_v3"><img src="https://img.shields.io/badge/what's%20new-v3.1.5-50c8ff?style=for-the-badge" alt="whats new"></a>
   <a href="#clients"><img src="https://img.shields.io/badge/mcp%20clients-8-22c55e?style=for-the-badge" alt="clients"></a>
   <a href="https://www.npmjs.com/package/roblox-mcp-server"><img src="https://img.shields.io/npm/v/roblox-mcp-server?style=for-the-badge&label=npm&color=cb3837" alt="npm"></a>
   <a href="https://gitlab.com/DexCodeSX/roblox-executor-mcp/-/pipelines"><img src="https://gitlab.com/DexCodeSX/roblox-executor-mcp/badges/main/pipeline.svg" alt="ci"></a>
@@ -40,7 +40,23 @@ upstream by `notpoiu`. this fork rebuilds the decompile path end to end and adds
 
 ---
 
-## <a id="new_in_v3"></a>new in v3.1.4
+## <a id="new_in_v3"></a>new in v3.1.5
+
+### hydroxide MCP tools
+
+Hydroxide is now reachable from chat. 5 new MCP tools:
+
+- `ensure-hydroxide` loads the gitlab CI release bundle, pins `getgenv().oh`
+- `hydroxide-scan-upvalues` greps every non-executor closure's upvalues for a substring (find AC config tables, walkspeed limits)
+- `hydroxide-scan-constants` same shape but bytecode constants (find hardcoded kick strings, remote names)
+- `hydroxide-list-modules` filters `getloadedmodules()` cheaper than walking DataModel
+- `hydroxide-spy-closure` hook + log calls on any function via a Luau getter expression. captures last 50 calls
+
+bundle pulled from [DexCodeSX/MC-Hydroxide](https://gitlab.com/DexCodeSX/MC-Hydroxide) `release` branch, single fetch.
+
+---
+
+## new in v3.1.4
 
 ### one command version bumps
 
