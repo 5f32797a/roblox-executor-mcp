@@ -10,12 +10,15 @@ Continue takes MCP servers in its `config.yaml` (newer) or `config.json` (older)
 ```yaml
 mcpServers:
   - name: roblox
-    command: node
+    command: npx
     args:
-      - /ABSOLUTE/PATH/TO/dist/index.js
+      - -y
+      - roblox-mcp-server
 ```
 
-global install:
+`npx -y` fetches the latest `roblox-mcp-server` from npm, no clone or build. On Windows use `npx.cmd` if the shim isn't on PATH.
+
+to pin a version, `npm install -g roblox-mcp-server` once and use the bin:
 
 ```yaml
 mcpServers:
@@ -32,8 +35,8 @@ if you're on the older JSON form (`~/.continue/config.json`):
       {
         "transport": {
           "type": "stdio",
-          "command": "node",
-          "args": ["/ABSOLUTE/PATH/TO/dist/index.js"]
+          "command": "npx",
+          "args": ["-y", "roblox-mcp-server"]
         }
       }
     ]

@@ -4,18 +4,11 @@ works for Claude Desktop and Claude Code. both use the same `mcpServers` shape.
 
 ## install the server
 
+nothing to install up front. `npx -y roblox-mcp-server` pulls the latest from npm and boots it. if you'd rather pin a version, install the bin once:
+
 ```bash
 npm install -g roblox-mcp-server
-# postinstall prints the absolute boot path
-# something like:  /usr/lib/node_modules/roblox-mcp-server/dist/index.js
-```
-
-or local:
-
-```bash
-git clone https://gitlab.com/DexCodeSX/roblox-executor-mcp
-cd roblox-executor-mcp && npm install && npm run build
-# boot path: $(pwd)/dist/index.js
+# then use `roblox-mcp` anywhere `npx -y roblox-mcp-server` appears below
 ```
 
 ## Claude Desktop
@@ -29,14 +22,14 @@ config file:
 {
   "mcpServers": {
     "roblox": {
-      "command": "node",
-      "args": ["/ABSOLUTE/PATH/TO/dist/index.js"]
+      "command": "npx",
+      "args": ["-y", "roblox-mcp-server"]
     }
   }
 }
 ```
 
-if you `npm i -g` it instead, use the bin:
+on Windows use `"npx.cmd"`. if you ran `npm i -g`, you can use the bin instead:
 
 ```json
 {
@@ -52,10 +45,10 @@ restart Claude Desktop. server icon should appear bottom right of the chat input
 
 ## Claude Code
 
-scoped config file (project local, recommended):
+scoped config (project local, recommended):
 
 ```bash
-claude mcp add roblox node /ABSOLUTE/PATH/TO/dist/index.js
+claude mcp add roblox -- npx -y roblox-mcp-server
 ```
 
 or user wide (`~/.claude.json` under `mcpServers`):
@@ -64,8 +57,8 @@ or user wide (`~/.claude.json` under `mcpServers`):
 {
   "mcpServers": {
     "roblox": {
-      "command": "node",
-      "args": ["/ABSOLUTE/PATH/TO/dist/index.js"]
+      "command": "npx",
+      "args": ["-y", "roblox-mcp-server"]
     }
   }
 }

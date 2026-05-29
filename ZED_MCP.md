@@ -12,15 +12,17 @@ Zed calls them `context_servers` and reads them from `settings.json`.
   "context_servers": {
     "roblox": {
       "command": {
-        "path": "node",
-        "args": ["/ABSOLUTE/PATH/TO/dist/index.js"]
+        "path": "npx",
+        "args": ["-y", "roblox-mcp-server"]
       }
     }
   }
 }
 ```
 
-global install:
+`npx -y` fetches the latest `roblox-mcp-server` from npm, no clone or build. On Windows set `"path": "npx.cmd"` if the shim isn't on PATH.
+
+to pin a version, `npm install -g roblox-mcp-server` once and use the bin:
 
 ```json
 {

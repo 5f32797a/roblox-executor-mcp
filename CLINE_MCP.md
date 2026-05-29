@@ -12,8 +12,8 @@ Cline keeps its MCP list in its own settings file inside the VS Code globalStora
 {
   "mcpServers": {
     "roblox": {
-      "command": "node",
-      "args": ["/ABSOLUTE/PATH/TO/dist/index.js"],
+      "command": "npx",
+      "args": ["-y", "roblox-mcp-server"],
       "disabled": false,
       "autoApprove": []
     }
@@ -21,7 +21,9 @@ Cline keeps its MCP list in its own settings file inside the VS Code globalStora
 }
 ```
 
-global install version:
+`npx -y` fetches the latest `roblox-mcp-server` from npm, no clone or build. On Windows use `"npx.cmd"` if the shim isn't on PATH.
+
+to pin a version, `npm install -g roblox-mcp-server` once and use the bin:
 
 ```json
 {
