@@ -1234,62 +1234,130 @@ body {
 ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 99px; }
 
 /* ── Responsive ──────────────────────────────────────────── */
-@media (max-width: 900px) {
+/* ════════════════════════════════════════════════════════════
+   RESPONSIVE — tablet down to phone. PC layout above is untouched.
+   ════════════════════════════════════════════════════════════ */
+
+/* ── Tablet: collapse the two-column inner layouts to one column ── */
+@media (max-width: 980px) {
     .overview-cards { grid-template-columns: repeat(2, 1fr); }
     .overview-tiles { grid-template-columns: 1fr; }
-    .tools-grid { grid-template-columns: 1fr; }
-    .scripts-layout { grid-template-columns: minmax(0, 1fr); }
-    .scripts-sidebar { width: 100%; }
-    .server-stats { grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); }
+    .server-stats { grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); }
+
+    /* scripts: right info column drops under the browser */
+    .scripts-layout { grid-template-columns: minmax(0, 1fr); gap: 20px; }
+    .scripts-sidebar { width: 100%; flex-direction: row; flex-wrap: wrap; gap: 16px; }
+    .scripts-sidebar .sidebar-section { flex: 1 1 240px; border-top: none; padding-top: 0; }
+
+    /* tools: tool picker moves above the runner as a horizontal strip */
+    .tools-layout { flex-direction: column; height: auto; min-height: calc(100vh - 48px); border-left: none; }
+    .tools-sidebar {
+        width: 100%; border-left: none; border-bottom: 1px solid var(--border);
+        flex-direction: column;
+    }
+    .tools-sidebar-header { border-bottom: 1px solid var(--border); }
+    .tools-list {
+        display: flex; flex-direction: row; overflow-x: auto; overflow-y: hidden;
+        gap: 6px; padding: 8px 12px; -webkit-overflow-scrolling: touch;
+        scrollbar-width: thin;
+    }
+    .tools-list-item { flex: 0 0 auto; white-space: nowrap; }
+    .tools-main { min-height: 0; }
 }
+
+/* ── Phone: sidebar becomes a bottom tab bar, content goes full width ── */
 @media (max-width: 680px) {
-    /* topbar collapses, sidebar gone, content goes full width */
-    .topbar { grid-template-columns: 1fr auto; height: 52px; }
+    .topbar { grid-template-columns: minmax(0,1fr) auto; height: 52px; }
     .topbar-left { display: none; }
-    .topbar-center { padding: 0 12px; }
-    .topbar-right { padding: 0 8px; gap: 4px; }
-    .topbar-section { font-size: 12px; }
-    .client-selector-name { max-width: 90px; font-size: 12px; }
+    .topbar-center { padding: 0 12px; justify-content: flex-start; }
+    .topbar-right { padding: 0 8px; }
+    .topbar-section { font-size: 13px; }
+    .client-selector-name { max-width: 120px; font-size: 13px; }
 
-    .sidebar { display: none; }
-    .main-content { flex-basis: 100%; width: 100%; margin-left: 0; padding-bottom: 72px; }
-    .overview-cards { grid-template-columns: 1fr; }
+    /* layout: no left gutter, leave room for the bottom bar */
+    .main-content { flex: 1 1 100%; width: 100%; margin-left: 0; }
+    .layout { padding-bottom: calc(58px + env(safe-area-inset-bottom, 0px)); }
 
-    /* tighter spacing on phones, content was crammed at 16px */
-    .page-content, .scripts-page, .tools-page { padding: 12px; }
-    .card, .tool-card, .stat-card { padding: 12px; border-radius: 10px; }
-    .card-title, .section-title { font-size: 14px; }
-    .stat-value { font-size: 20px; }
+    /* sidebar -> fixed bottom tab bar */
+    .sidebar {
+        top: auto; bottom: 0; left: 0; right: 0; width: 100%;
+        flex-direction: row; padding: 4px 6px;
+        padding-bottom: calc(4px + env(safe-area-inset-bottom, 0px));
+        border-right: none; border-top: 1px solid var(--border);
+        background: rgba(10,10,10,0.92); backdrop-filter: blur(12px);
+        z-index: 90;
+    }
+    .sidebar-nav { flex-direction: row; gap: 2px; justify-content: space-around; width: 100%; }
+    .sidebar-item {
+        flex: 1; flex-direction: column; gap: 3px; justify-content: center;
+        padding: 6px 4px; font-size: 10px; min-height: 50px; border-radius: 8px;
+    }
+    .sidebar-item svg { width: 18px; height: 18px; }
+    .sidebar-item--active { background: var(--surface); }
+    .sidebar-footer { display: none; }
 
-    /* dropdown was 300px hardcoded, overflowed on 360px phones */
-    .client-dropdown { left: 8px; right: 8px; width: auto; max-width: calc(100vw - 16px); }
+    /* views: tighter padding */
+    .view { padding: 16px 14px; }
+    .view--no-client { min-height: calc(100vh - 48px - 58px); align-items: flex-start; padding-top: 32px; }
+    .overview-cards { grid-template-columns: 1fr 1fr; gap: 10px; }
+    .overview-hero { flex-direction: column; align-items: flex-start; gap: 12px; }
+    .overview-username { font-size: 22px; }
 
-    /* logs table column widths are wrong for narrow viewports */
-    .logs-table-header, .logs-row { grid-template-columns: 90px 60px 1fr !important; font-size: 11px; }
+    /* client dropdown was anchored to a hidden left column, re-anchor to viewport */
+    .client-dropdown { left: 8px; right: 8px; top: 56px; width: auto; max-width: calc(100vw - 16px); }
 
-    /* hit targets, 6px scrollbars are unusable with fingers */
-    button, .tools-list-item, .sidebar-item, .client-dropdown-item { min-height: 40px; }
-    ::-webkit-scrollbar { width: 10px; }
+    /* tool params table -> stacked label-over-input, full width inputs */
+    .tool-params-table thead { display: none; }
+    .tool-params-table tr { display: block; padding: 10px 0; }
+    .tool-params-table td { display: block; width: 100%; }
+    .tool-params-table td:first-child {
+        width: 100%; font-size: 12px; color: var(--text-tertiary);
+        padding-bottom: 6px; border: none;
+    }
+    .tool-params-table input, .tool-params-table select, .tool-params-table textarea { width: 100%; }
+    .tool-exec-header { flex-direction: column; align-items: stretch; gap: 12px; }
+    .tool-run-btn { width: 100%; justify-content: center; }
 
-    /* modal dialog was 20px-padded overlay on tiny screens, becomes a full sheet */
-    .modal-overlay { padding: 8px; align-items: flex-end; }
-    .modal-dialog { width: 100%; max-width: 100%; border-radius: 16px 16px 0 0; }
+    /* logs: drop the wide time column down to a compact stamp */
+    .logs-table-header, .logs-row { grid-template-columns: 78px 56px 1fr !important; font-size: 11px; }
+    .logs-table-header { padding-left: 12px; padding-right: 12px; }
 
-    /* code blocks shrink */
-    pre, code, .code-block { font-size: 11px; }
+    /* scripts file rows: drop the Size column, keep name + lines + menu */
+    .scripts-file-header { grid-template-columns: 1fr 56px 36px; }
+    .scripts-file-header .scripts-fh-meta:nth-of-type(2) { display: none; }
+    .scripts-frow { grid-template-columns: 1fr 56px 36px; padding: 10px 14px; }
+    .scripts-frow .scripts-fmeta:nth-of-type(2) { display: none; }
+    .scripts-file-list { max-height: none; }
+    .scripts-code-pre, .scripts-code-gutter { font-size: 11px; }
+
+    /* settings + modal */
+    .settings-card-footer { flex-direction: column; align-items: stretch; gap: 12px; }
+    .settings-save-btn, .settings-delete-btn, .settings-test-btn { width: 100%; }
+    .settings-card-actions { display: flex; gap: 8px; }
+    .modal-overlay { padding: 0; align-items: flex-end; }
+    .modal-dialog { width: 100%; max-width: 100%; border-radius: 16px 16px 0 0; padding-bottom: calc(24px + env(safe-area-inset-bottom, 0px)); }
+    .modal-footer { flex-direction: column-reverse; }
+    .modal-btn { width: 100%; }
+
+    /* fat-finger scrollbars + tap targets */
+    ::-webkit-scrollbar { width: 9px; height: 9px; }
+    pre, code { font-size: 11px; }
 }
-/* phone landscape and tiny phones */
+
+/* tiny phones */
 @media (max-width: 380px) {
-    .topbar-section { display: none; }
-    .stat-value { font-size: 18px; }
-    .page-content, .scripts-page, .tools-page { padding: 8px; }
+    .overview-cards { grid-template-columns: 1fr; }
+    .client-selector-name { max-width: 80px; }
+    .sidebar-item { font-size: 9px; }
+    .view { padding: 12px 10px; }
 }
-/* touch-only devices, regardless of width */
+
+/* touch-only: kill hover transforms that stick after tap, floor tap targets */
 @media (hover: none) and (pointer: coarse) {
-    /* kill hover transforms that look broken on tap */
-    .tools-list-item:hover, .card:hover, .no-client-card:hover { transform: none; }
-    /* tap target floor */
-    .sidebar-item, .tools-list-item, .client-dropdown-item, button { min-height: 40px; }
+    .tools-list-item:hover, .info-card:hover, .status-tile:hover,
+    .no-client-item:hover, .section-client:hover { transform: none; }
+    .sidebar-item, .tools-list-item, .client-dropdown-item,
+    .scripts-frow, .modal-btn, .tool-run-btn { min-height: 44px; }
 }
 
 /* ── Modal / Dialog (Shadcn style) ───────────────────────── */

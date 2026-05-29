@@ -2,12 +2,12 @@
   <img src=".github/og.svg" alt="Roblox Executor MCP" width="900"/>
 </p>
 
-<h1 align="center">Roblox Executor MCP <sup><code>v3.1.7</code></sup></h1>
+<h1 align="center">Roblox Executor MCP <sup><code>v3.1.8</code></sup></h1>
 <p align="center"><i>DexCodeSX fork. heavily rebuilt decompile pipeline, in game UI, version aware connector, push events, hot reload, device aware throttling.</i></p>
 
 <p align="center">
   <a href="#install"><img src="https://img.shields.io/badge/install-1m-8264ff?style=for-the-badge" alt="install"></a>
-  <a href="#new_in_v3"><img src="https://img.shields.io/badge/what's%20new-v3.1.7-50c8ff?style=for-the-badge" alt="whats new"></a>
+  <a href="#new_in_v3"><img src="https://img.shields.io/badge/what's%20new-v3.1.8-50c8ff?style=for-the-badge" alt="whats new"></a>
   <a href="#clients"><img src="https://img.shields.io/badge/mcp%20clients-8-22c55e?style=for-the-badge" alt="clients"></a>
   <a href="https://www.npmjs.com/package/roblox-mcp-server"><img src="https://img.shields.io/npm/v/roblox-mcp-server?style=for-the-badge&label=npm&color=cb3837" alt="npm"></a>
   <a href="https://gitlab.com/DexCodeSX/roblox-executor-mcp/-/pipelines"><img src="https://gitlab.com/DexCodeSX/roblox-executor-mcp/badges/main/pipeline.svg" alt="ci"></a>
@@ -42,7 +42,25 @@ upstream by `notpoiu`. this fork rebuilds the decompile path end to end and adds
 
 ---
 
-## <a id="new_in_v3"></a>new in v3.1.7
+## <a id="new_in_v3"></a>new in v3.1.8
+
+### dashboard is actually usable on a phone now
+
+the old "mobile support" was a `display:none` on the sidebar (so you couldn't navigate) plus a pile of media rules targeting class names that don't exist in the markup. dead code. ripped it out and rebuilt against the real layout:
+
+- left sidebar becomes a fixed **bottom tab bar** on phones (thumb-reachable, the native pattern), instead of vanishing. notch-safe via `env(safe-area-inset-bottom)`.
+- tools view stacks: the tool picker turns into a horizontal scroll strip above the runner, runner goes full width.
+- params table stacks label-over-input, Send button goes full width.
+- scripts file rows drop the Size column on narrow screens (name + lines + menu stay), code viewer shrinks.
+- logs table column widths fixed for narrow viewports.
+- settings/modal footers stack, modal becomes a bottom sheet.
+- `(hover: none)` block kills sticky hover transforms and floors tap targets at 44px.
+
+PC layout is byte-for-byte unchanged, all of this lives below the breakpoints.
+
+---
+
+## new in v3.1.7
 
 ### get-console-output got real filtering
 
