@@ -422,11 +422,24 @@ const toolDefs = {
     },
     'get-console-output': {
         name: 'Console Output',
-        desc: 'Retrieve the client\'s console/output log',
+        desc: 'Retrieve client console with regex/level/dedup filters',
         fields: [
             { key: 'limit', label: 'Max Lines', type: 'text', placeholder: '50', default: '50' },
+            { key: 'filter', label: 'Substring filter', type: 'text', placeholder: 'only lines containing this' },
+            { key: 'pattern', label: 'Lua pattern', type: 'text', placeholder: 'e.g. ^Error %d+' },
+            { key: 'exclude', label: 'Exclude substring', type: 'text', placeholder: 'drop lines containing this' },
+            { key: 'level', label: 'Level', type: 'select', options: [['','Any'],['Output','Output'],['Info','Info'],['Warning','Warning'],['Error','Error']], default: '' },
+            { key: 'dedupConsecutive', label: 'Collapse repeats', type: 'select', options: [['false','No'],['true','Yes']], default: 'false' },
         ],
-        buildPayload(vals) { return { type: 'get-console-output', limit: parseInt(vals.limit) || 50 }; }
+        buildPayload(vals) {
+            const p = { type: 'get-console-output', limit: parseInt(vals.limit) || 50 };
+            if (vals.filter) p.filter = vals.filter;
+            if (vals.pattern) p.pattern = vals.pattern;
+            if (vals.exclude) p.exclude = vals.exclude;
+            if (vals.level) p.level = vals.level;
+            if (vals.dedupConsecutive === 'true') p.dedupConsecutive = true;
+            return p;
+        }
     },
     'get-descendants-tree': {
         name: 'Descendants Tree',

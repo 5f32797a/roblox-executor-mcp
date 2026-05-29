@@ -318,6 +318,14 @@ export async function POST(req: IncomingMessage, res: ServerResponse): Promise<v
       data.limit = Math.min(Number(params.limit) || 50, 100);
     } else if (type === "get-console-output") {
       data.limit = Math.min(Number(params.limit) || 50, 200);
+      if (typeof params.logsOrder === "string") data.logsOrder = params.logsOrder;
+      if (typeof params.filter === "string" && params.filter) data.filter = params.filter;
+      if (typeof params.pattern === "string" && params.pattern) data.pattern = params.pattern;
+      if (typeof params.exclude === "string" && params.exclude) data.exclude = params.exclude;
+      if (typeof params.level === "string" && params.level) data.level = params.level;
+      if (params.since !== undefined && !isNaN(Number(params.since))) data.since = Number(params.since);
+      if (params.dedupConsecutive === true || params.dedupConsecutive === "true") data.dedupConsecutive = true;
+      if (typeof params.format === "string") data.format = params.format;
     } else if (type === "get-descendants-tree") {
       const root = params.root as string;
       if (!root) return jsonErr(res, "Missing 'root' parameter.");

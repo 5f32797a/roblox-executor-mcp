@@ -1079,26 +1079,88 @@ while true do
         end)
     end)
 
-    Bridge:BindToType("get-console-output", function(data)
+    Bridge:BindToTypeRaw("get-console-output", function(data)
         local limit = data.limit or 50
         local logsOrder = data.logsOrder or "NewestFirst"
+        local filter = data.filter
+        local pattern = data.pattern
+        local exclude = data.exclude
+        local levelFilter = data.level
+        local sinceTs = tonumber(data.since)
+        local dedup = data.dedupConsecutive == true
+        local format = data.format or "json"
+
+        local hasFilter = typeof(filter) == "string" and filter ~= ""
+        local hasPattern = typeof(pattern) == "string" and pattern ~= ""
+        local hasExclude = typeof(exclude) == "string" and exclude ~= ""
+        local hasLevel = typeof(levelFilter) == "string" and levelFilter ~= ""
 
         local logs = LogService:GetLogHistory()
-        local results = {}
-        
+        local matched = {}
+
+        local function keep(entry)
+            if sinceTs and (entry.timestamp or 0) <= sinceTs then return false end
+            if hasLevel and entry.messageType.Name ~= levelFilter then return false end
+            if hasFilter and not string.find(entry.message, filter, 1, true) then return false end
+            if hasPattern then
+                local ok, m = pcall(string.find, entry.message, pattern)
+                if not ok or not m then return false end
+            end
+            if hasExclude and string.find(entry.message, exclude, 1, true) then return false end
+            return true
+        end
+
         if logsOrder == "NewestFirst" then
             for i = #logs, 1, -1 do
-                if #results >= limit then break end
-                table.insert(results, logs[i])
+                if keep(logs[i]) then table.insert(matched, logs[i]) end
             end
         else
-            for _, log in logs do
-                if #results >= limit then break end
-                table.insert(results, log)
+            for _, e in logs do
+                if keep(e) then table.insert(matched, e) end
             end
         end
 
-        return { count = #LogService:GetLogHistory(), limited = #LogService:GetLogHistory() > limit, results = results }
+        local matchedCount = #matched
+        local kept = {}
+        if dedup then
+            local last, lastN
+            for _, e in matched do
+                if last and last.message == e.message and last.messageType == e.messageType then
+                    lastN.n = (lastN.n or 1) + 1
+                else
+                    last = e
+                    lastN = { entry = e, n = 1 }
+                    table.insert(kept, lastN)
+                    if #kept >= limit then break end
+                end
+            end
+        else
+            for i, e in matched do
+                if i > limit then break end
+                table.insert(kept, { entry = e, n = 1 })
+            end
+        end
+
+        if format == "raw" then
+            local r = {}
+            for _, k in kept do
+                table.insert(r, { messageType = k.entry.messageType.Name, timestamp = k.entry.timestamp, message = k.entry.message, repeats = k.n })
+            end
+            return { count = matchedCount, returned = #kept, results = r }
+        end
+
+        local baseTs = kept[1] and kept[1].entry.timestamp or 0
+        local out = { string.format("matched=%d returned=%d limit=%d", matchedCount, #kept, limit) }
+        for _, k in kept do
+            local rel = (k.entry.timestamp or baseTs) - baseTs
+            local repeatTag = k.n > 1 and (" repeated=" .. k.n) or ""
+            table.insert(out, string.format(
+                '{"t":"+%.3fs","lvl":"%s"%s,"msg":%s}',
+                rel, k.entry.messageType.Name, repeatTag,
+                string.format("%q", k.entry.message)
+            ))
+        end
+        return table.concat(out, "\n")
     end)
 
     Bridge:BindToType("get-data-by-code", function(data)
