@@ -107,6 +107,8 @@ function updateUptime() {
     uptimeChip.textContent = str;
     const tu = $('tileUptime');
     if (tu) tu.textContent = str;
+    const ut = $('uptimeChipTop');
+    if (ut) ut.textContent = str;
 }
 setInterval(updateUptime, 1000);
 

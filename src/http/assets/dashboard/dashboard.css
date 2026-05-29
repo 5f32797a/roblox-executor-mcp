@@ -54,8 +54,12 @@ body {
     border-right: 1px solid var(--border);
 }
 .topbar-center { display: flex; align-items: center; justify-content: center; padding: 0 24px; position: relative; }
-.topbar-right { display: flex; align-items: center; padding: 0 16px; }
+.topbar-right { display: flex; align-items: center; gap: 10px; padding: 0 16px; }
 .topbar-section { font-size: 13px; color: var(--text-secondary); }
+/* uptime + gh live in the sidebar footer on desktop, only surface in topbar on mobile */
+.topbar-uptime { display: none; align-items: center; gap: 6px; font-family: var(--mono); font-size: 11px; color: var(--text-tertiary); }
+.topbar-gh { display: none; color: var(--text-tertiary); }
+.topbar-gh:hover { color: var(--text); }
 .topbar-client-selector {
     display: flex; align-items: center; gap: 8px;
     padding: 6px 12px; border-radius: 8px;
@@ -1267,12 +1271,17 @@ body {
 
 /* ── Phone: sidebar becomes a bottom tab bar, content goes full width ── */
 @media (max-width: 680px) {
-    .topbar { grid-template-columns: minmax(0,1fr) auto; height: 52px; }
-    .topbar-left { display: none; }
-    .topbar-center { padding: 0 12px; justify-content: flex-start; }
-    .topbar-right { padding: 0 8px; }
-    .topbar-section { font-size: 13px; }
-    .client-selector-name { max-width: 120px; font-size: 13px; }
+    /* keep the client selector visible (it's the only way to switch clients on phone) */
+    .topbar { grid-template-columns: auto minmax(0,1fr) auto; height: 52px; }
+    .topbar-left { border-right: none; padding: 0 8px; justify-content: flex-start; }
+    .topbar-client-selector { padding: 6px 8px; }
+    .topbar-center { padding: 0 8px; justify-content: flex-start; min-width: 0; }
+    .topbar-right { padding: 0 8px; gap: 8px; }
+    .topbar-section { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .client-selector-name { max-width: 90px; font-size: 13px; }
+    /* footer is hidden on the bottom tab bar, so surface uptime + gh up here */
+    .topbar-uptime { display: flex; }
+    .topbar-gh { display: flex; }
 
     /* layout: no left gutter, leave room for the bottom bar */
     .main-content { flex: 1 1 100%; width: 100%; margin-left: 0; }
@@ -1350,6 +1359,8 @@ body {
     .client-selector-name { max-width: 80px; }
     .sidebar-item { font-size: 9px; }
     .view { padding: 12px 10px; }
+    /* topbar too crowded, drop the section label but keep the back button */
+    .topbar-section { display: none; }
 }
 
 /* touch-only: kill hover transforms that stick after tap, floor tap targets */

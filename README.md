@@ -2,12 +2,12 @@
   <img src=".github/og.svg" alt="Roblox Executor MCP" width="900"/>
 </p>
 
-<h1 align="center">Roblox Executor MCP <sup><code>v3.1.8</code></sup></h1>
+<h1 align="center">Roblox Executor MCP <sup><code>v3.1.9</code></sup></h1>
 <p align="center"><i>DexCodeSX fork. heavily rebuilt decompile pipeline, in game UI, version aware connector, push events, hot reload, device aware throttling.</i></p>
 
 <p align="center">
   <a href="#install"><img src="https://img.shields.io/badge/install-1m-8264ff?style=for-the-badge" alt="install"></a>
-  <a href="#new_in_v3"><img src="https://img.shields.io/badge/what's%20new-v3.1.8-50c8ff?style=for-the-badge" alt="whats new"></a>
+  <a href="#new_in_v3"><img src="https://img.shields.io/badge/what's%20new-v3.1.9-50c8ff?style=for-the-badge" alt="whats new"></a>
   <a href="#clients"><img src="https://img.shields.io/badge/mcp%20clients-8-22c55e?style=for-the-badge" alt="clients"></a>
   <a href="https://www.npmjs.com/package/roblox-mcp-server"><img src="https://img.shields.io/npm/v/roblox-mcp-server?style=for-the-badge&label=npm&color=cb3837" alt="npm"></a>
   <a href="https://gitlab.com/DexCodeSX/roblox-executor-mcp/-/pipelines"><img src="https://gitlab.com/DexCodeSX/roblox-executor-mcp/badges/main/pipeline.svg" alt="ci"></a>
@@ -42,7 +42,19 @@ upstream by `notpoiu`. this fork rebuilds the decompile path end to end and adds
 
 ---
 
-## <a id="new_in_v3"></a>new in v3.1.8
+## <a id="new_in_v3"></a>new in v3.1.9
+
+### mobile: client selector + uptime/github were hidden by the 3.1.8 rebuild
+
+the bottom-tab rebuild hid `.topbar-left` (that's the **client selector**, the only way to switch clients on a phone) and the sidebar footer (uptime + github). put both back:
+
+- client selector stays in the topbar on mobile, topbar grid is now `auto 1fr auto` (selector / section / right).
+- uptime + github surface in the topbar-right on mobile (they live in the sidebar footer on desktop, which is hidden when the sidebar is a tab bar). JS mirrors uptime to both chips.
+- ≤380px drops just the section label to make room, keeps the back button.
+
+---
+
+## new in v3.1.8
 
 ### dashboard is actually usable on a phone now
 

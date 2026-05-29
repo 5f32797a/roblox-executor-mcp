@@ -1,7 +1,7 @@
 {
   "name": "roblox-mcp-server",
-  "version": "3.1.8",
-  "connectorVersion": "3.1.8",
+  "version": "3.1.9",
+  "connectorVersion": "3.1.9",
   "description": "An MCP server for interacting with Roblox Game Clients (Delta, etc) over WebSocket+HTTP, with a server side decompile pipeline and in game UI.",
   "type": "module",
   "main": "dist/index.js",
