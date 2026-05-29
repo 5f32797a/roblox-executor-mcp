@@ -2,9 +2,9 @@
 
 ## Option 1: Deeplink (Quick)
 
-Click the button below to auto-install (you'll need to update the path afterwards):
+Click the button below to auto-install. Nothing to edit afterwards, it runs `npx -y roblox-mcp-server`:
 
-[![Install MCP Server](https://cursor.com/deeplink/mcp-install-dark.svg)](https://cursor.com/en-US/install-mcp?name=roblox-executor-mcp&config=eyJjb21tYW5kIjoibm9kZSAvcGF0aC90by9NQ1BTZXJ2ZXIvZGlzdC9pbmRleC5qcyJ9)
+[![Install MCP Server](https://cursor.com/deeplink/mcp-install-dark.svg)](https://cursor.com/en-US/install-mcp?name=roblox-executor-mcp&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsInJvYmxveC1tY3Atc2VydmVyIl19)
 
 ## Option 2: Manual
 
@@ -14,9 +14,7 @@ Click the button below to auto-install (you'll need to update the path afterward
 4. Fill in:
    - **Name:** `roblox-executor-mcp`
    - **Type:** `command`
-   - **Command:** `node /path/to/roblox-executor-mcp/dist/index.js`
-
-Replace `/path/to/roblox-executor-mcp` with the actual path where you cloned the repo.
+   - **Command:** `npx -y roblox-mcp-server`
 
 ## Option 3: JSON Config
 
@@ -26,17 +24,19 @@ Add this to your Cursor MCP config file (`.cursor/mcp.json` in your project or g
 {
   "mcpServers": {
     "roblox-executor-mcp": {
-      "command": "node",
-      "args": ["/path/to/roblox-executor-mcp/dist/index.js"]
+      "command": "npx",
+      "args": ["-y", "roblox-mcp-server"]
     }
   }
 }
 ```
 
+`npx -y` fetches the latest `roblox-mcp-server` from npm, no clone or build. On Windows use `"npx.cmd"` if needed. To pin a version, `npm install -g roblox-mcp-server` once and use `"command": "roblox-mcp"` with no args.
+
 ## Verify
 
-After setup, you should see `roblox-executor-mcp` listed in your MCP servers with a green status indicator. If it shows red, check that:
+After setup, you should see `roblox-executor-mcp` listed in your MCP servers with a green status indicator. If it shows red:
 
-- You ran `pnpm install && pnpm run build` first
-- The path to `dist/index.js` is correct
-- Node.js ≥ 18 is installed
+- Ensure Node.js ≥ 18 is installed (`node -v`)
+- Run `npx -y roblox-mcp-server` once in a terminal to confirm it boots
+- Check nothing else already holds port `16384`

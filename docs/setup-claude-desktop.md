@@ -15,22 +15,33 @@ Add or merge the following into your config:
 {
   "mcpServers": {
     "roblox-executor-mcp": {
-      "command": "node",
-      "args": ["/path/to/roblox-executor-mcp/dist/index.js"]
+      "command": "npx",
+      "args": ["-y", "roblox-mcp-server"]
     }
   }
 }
 ```
 
-Replace `/path/to/roblox-executor-mcp` with the actual path where you cloned the repo.
+`npx -y` fetches the latest `roblox-mcp-server` from npm and runs it, no clone or build step. On Windows, npm sometimes needs the `.cmd` shim:
 
-**Windows example:**
 ```json
 {
   "mcpServers": {
     "roblox-executor-mcp": {
-      "command": "node",
-      "args": ["C:\\Users\\YourName\\roblox-executor-mcp\\dist\\index.js"]
+      "command": "npx.cmd",
+      "args": ["-y", "roblox-mcp-server"]
+    }
+  }
+}
+```
+
+If you'd rather pin a version, install once with `npm install -g roblox-mcp-server` and use the global bin:
+
+```json
+{
+  "mcpServers": {
+    "roblox-executor-mcp": {
+      "command": "roblox-mcp"
     }
   }
 }
@@ -44,7 +55,6 @@ Fully quit and reopen Claude Desktop for changes to take effect.
 
 Click the MCP icon (hammer) in the chat input area. You should see `roblox-executor-mcp` listed with its tools. If it doesn't appear:
 
-- Make sure you ran `pnpm install && pnpm run build` first
-- Check that the path in the config is correct
-- Ensure Node.js ≥ 18 is installed
+- Ensure Node.js ≥ 18 is installed (`node -v`)
+- Run `npx -y roblox-mcp-server` once in a terminal to confirm it boots
 - Check the logs at `~/Library/Logs/Claude/` (macOS) or `%APPDATA%\Claude\logs\` (Windows)

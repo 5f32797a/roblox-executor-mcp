@@ -10,29 +10,29 @@ In Antigravity, open the command palette (`Ctrl+Shift+P` / `Cmd+Shift+P`) and se
 
 ## 2. Add the MCP server
 
-Clock on "View raw config" button and add or merge the following:
+Click the "View raw config" button and add or merge the following:
 
 ```json
 {
   "mcpServers": {
     "roblox-executor-mcp": {
-      "command": "node",
-      "args": ["/path/to/roblox-executor-mcp/dist/index.js"]
+      "command": "npx",
+      "args": ["-y", "roblox-mcp-server"]
     }
   }
 }
 ```
 
-Replace `/path/to/roblox-executor-mcp` with the actual path where you cloned the repo.
+`npx -y` fetches the latest `roblox-mcp-server` from npm and runs it, no clone or build step. On Windows use `"npx.cmd"` if the shim isn't on PATH. To pin a version, `npm install -g roblox-mcp-server` once and set `"command": "roblox-mcp"` with no args.
 
 ## 3. Reload
 
-Click on the "Refresh" button next to the View raw config button.
+Click the "Refresh" button next to the View raw config button.
 
 ## Verify
 
 Check that the MCP tools are available in the AI panel. If the server isn't connecting:
 
-- Make sure you ran `pnpm install && pnpm run build` first
-- Check that the path to `dist/index.js` is correct
-- Ensure Node.js ≥ 18 is installed
+- Ensure Node.js ≥ 18 is installed (`node -v`)
+- Run `npx -y roblox-mcp-server` once in a terminal to confirm it boots
+- Check nothing else already holds port `16384`

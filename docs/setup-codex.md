@@ -1,33 +1,29 @@
 # Codex Setup
 
-## 1. Add the MCP server
+There are two ways to add the server: the GUI, or the CLI config file. Pick one.
+
+## Option A: GUI
 
 Open Codex and go to **Settings** > **MCP**, then add a new server:
 
 - **Name:** `roblox-executor-mcp`
 - **Type:** `STDIO`
-- **Command:** `node`
-- **Args:** `/path/to/roblox-executor-mcp/dist/index.js`
+- **Command:** `npx`
+- **Args:** `-y roblox-mcp-server`
 
-Replace `/path/to/roblox-executor-mcp` with the actual path where you cloned the repo.
+## Option B: config.toml
 
-## 1. Open the config file
-
-The Codex CLI config is located at `~/.codex/config.toml`. Open it in your editor.
-
-## 2. Add the MCP server
-
-Add the following to your `config.toml`:
+The Codex CLI config lives at `~/.codex/config.toml`. Add:
 
 ```toml
 [mcp_servers.roblox-executor-mcp]
-command = "node"
-args = ["/path/to/roblox-executor-mcp/dist/index.js"]
+command = "npx"
+args = ["-y", "roblox-mcp-server"]
 ```
 
-Replace `/path/to/roblox-executor-mcp` with the actual path where you cloned the repo.
+`npx -y` fetches the latest `roblox-mcp-server` from npm and runs it, no clone or build. On Windows use `command = "npx.cmd"` if the shim isn't on PATH. To pin a version, `npm install -g roblox-mcp-server` once and use `command = "roblox-mcp"` with `args = []`.
 
-## 3. Restart Codex
+## Restart Codex
 
 Restart your Codex session for the new server to connect.
 
@@ -35,6 +31,6 @@ Restart your Codex session for the new server to connect.
 
 After setup, the MCP tools should appear in your Codex session. If they don't:
 
-- Make sure you ran `pnpm install && pnpm run build` first
-- Check that the path to `dist/index.js` is correct
-- Ensure Node.js ≥ 18 is installed
+- Ensure Node.js ≥ 18 is installed (`node -v`)
+- Run `npx -y roblox-mcp-server` once in a terminal to confirm it boots
+- Check nothing else already holds port `16384`

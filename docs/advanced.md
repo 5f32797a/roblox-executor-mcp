@@ -6,17 +6,18 @@ By default, the server starts as a **primary** on port `16384`. If that port is 
 
 ### Remote primary (`--baseurl`)
 
-If your AI client runs on macOS/Linux but Roblox is on a Windows machine, you can relay through a remote primary:
+If your AI client runs on macOS/Linux but Roblox is on another machine (a Windows desktop, or an Android phone running Delta), you can relay through a remote primary:
 
 ```json
 {
   "mcpServers": {
     "roblox-executor-mcp": {
-      "command": "node",
+      "command": "npx",
       "args": [
-        "/path/to/roblox-executor-mcp/dist/index.js",
+        "-y",
+        "roblox-mcp-server",
         "--baseurl",
-        "http://<windows-ip>:16384"
+        "http://<device-ip>:16384"
       ]
     }
   }
