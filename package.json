@@ -1,12 +1,13 @@
 {
   "name": "roblox-mcp-server",
-  "version": "3.2.0",
-  "connectorVersion": "3.2.0",
+  "version": "3.3.0",
+  "connectorVersion": "3.3.0",
   "description": "An MCP server for interacting with Roblox Game Clients (Delta, etc) over WebSocket+HTTP, with a server side decompile pipeline and in game UI.",
   "type": "module",
   "main": "dist/index.js",
   "bin": {
-    "roblox-mcp": "dist/index.js"
+    "roblox-mcp": "dist/index.js",
+    "roblox": "dist/cli/index.js"
   },
   "files": [
     "dist",

@@ -2,12 +2,12 @@
   <img src=".github/og.svg" alt="Roblox Executor MCP" width="900"/>
 </p>
 
-<h1 align="center">Roblox Executor MCP <sup><code>v3.2.0</code></sup></h1>
+<h1 align="center">Roblox Executor MCP <sup><code>v3.3.0</code></sup></h1>
 <p align="center"><i>DexCodeSX fork. heavily rebuilt decompile pipeline, in game UI, version aware connector, push events, hot reload, device aware throttling.</i></p>
 
 <p align="center">
   <a href="#install"><img src="https://img.shields.io/badge/install-1m-8264ff?style=for-the-badge" alt="install"></a>
-  <a href="#new_in_v3"><img src="https://img.shields.io/badge/what's%20new-v3.2.0-50c8ff?style=for-the-badge" alt="whats new"></a>
+  <a href="#new_in_v3"><img src="https://img.shields.io/badge/what's%20new-v3.3.0-50c8ff?style=for-the-badge" alt="whats new"></a>
   <a href="#clients"><img src="https://img.shields.io/badge/mcp%20clients-8-22c55e?style=for-the-badge" alt="clients"></a>
   <a href="https://www.npmjs.com/package/roblox-mcp-server"><img src="https://img.shields.io/npm/v/roblox-mcp-server?style=for-the-badge&label=npm&color=cb3837" alt="npm"></a>
   <a href="https://gitlab.com/DexCodeSX/roblox-executor-mcp/-/pipelines"><img src="https://gitlab.com/DexCodeSX/roblox-executor-mcp/badges/main/pipeline.svg" alt="ci"></a>
@@ -42,7 +42,36 @@ upstream by `notpoiu`. this fork rebuilds the decompile path end to end and adds
 
 ---
 
-## <a id="new_in_v3"></a>new in v3.2.0
+## <a id="new_in_v3"></a>new in v3.3.0
+
+### a CLI for when you don't want the dashboard
+
+`roblox` ships as a second bin. zero dependencies, talks to the same `:16384` HTTP api the dashboard does, so it works anywhere node runs (phone over ssh, mac, linux, a CI box) without a browser.
+
+```bash
+roblox status                          # role, uptime, connected clients
+roblox clients                         # list game clients
+roblox use <clientId>                  # pick the active one
+roblox eval 'return #game.Players:GetPlayers()'
+roblox exec -F fly.lua                 # load + run a local script
+roblox grep FireServer                 # search decompiled scripts
+roblox logs -f                         # tail console output
+roblox spy -f                          # tail remote spy
+roblox tree game.Workspace
+roblox info
+roblox repl                            # interactive luau prompt
+```
+
+built for both humans and agents. `--json` flips every command to machine output (streams emit one object per line, pipe straight into `jq`), data goes to stdout and status/errors to stderr so pipes stay clean, colors auto-off when not a tty or `NO_COLOR` is set, and exit codes mean something (0 ok, 1 error, 2 server/client not reachable). point it elsewhere with `--baseurl` or `$ROBLOX_MCP_URL`.
+
+```bash
+roblox logs -f --json | jq -r .msg
+ROBLOX_MCP_URL=http://192.168.1.20:16384 roblox status
+```
+
+---
+
+## new in v3.2.0
 
 ### dashboard repo link points at this fork now, with the right logo
 
