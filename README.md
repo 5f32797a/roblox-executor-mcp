@@ -2,12 +2,12 @@
   <img src=".github/og.svg" alt="Roblox Executor MCP" width="900"/>
 </p>
 
-<h1 align="center">Roblox Executor MCP <sup><code>v3.4.0</code></sup></h1>
+<h1 align="center">Roblox Executor MCP <sup><code>v3.5.0</code></sup></h1>
 <p align="center"><i>DexCodeSX fork. heavily rebuilt decompile pipeline, in game UI, version aware connector, push events, hot reload, device aware throttling.</i></p>
 
 <p align="center">
   <a href="#install"><img src="https://img.shields.io/badge/install-1m-8264ff?style=for-the-badge" alt="install"></a>
-  <a href="#new_in_v3"><img src="https://img.shields.io/badge/what's%20new-v3.4.0-50c8ff?style=for-the-badge" alt="whats new"></a>
+  <a href="#new_in_v3"><img src="https://img.shields.io/badge/what's%20new-v3.5.0-50c8ff?style=for-the-badge" alt="whats new"></a>
   <a href="#clients"><img src="https://img.shields.io/badge/mcp%20clients-8-22c55e?style=for-the-badge" alt="clients"></a>
   <a href="https://www.npmjs.com/package/roblox-mcp-server"><img src="https://img.shields.io/npm/v/roblox-mcp-server?style=for-the-badge&label=npm&color=cb3837" alt="npm"></a>
   <a href="https://gitlab.com/DexCodeSX/roblox-executor-mcp/-/pipelines"><img src="https://gitlab.com/DexCodeSX/roblox-executor-mcp/badges/main/pipeline.svg" alt="ci"></a>
@@ -42,7 +42,15 @@ upstream by `notpoiu`. this fork rebuilds the decompile path end to end and adds
 
 ---
 
-## <a id="new_in_v3"></a>new in v3.4.0
+## <a id="new_in_v3"></a>new in v3.5.0
+
+### spy -f actually streams now, and use works
+
+the HTTP `/api/tool` route had a closed whitelist, so `roblox spy`, `spy -f` and `use` were hitting "Unknown tool type" and doing nothing. added `ensure-remote-spy`, `subscribe-remote`, `get-remote-spy-logs` to it and gave `set-active-client` a server side handler. `spy -f` now loads the cobalt spy, turns streaming on, and tails the live `remote-call` SSE feed. `spy` without `-f` dumps the recent log. same api the dashboard uses, no new tools on the connector.
+
+---
+
+## new in v3.4.0
 
 ### run --watch (hot reload) and watch (live eval)
 

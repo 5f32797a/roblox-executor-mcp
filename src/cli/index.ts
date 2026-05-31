@@ -15,7 +15,7 @@ const VERSION = (() => {
   }
 })();
 
-// ── tiny flag parser. --json, --quiet, --baseurl <url>, -f/--follow, rest = positional ──
+// tiny flag parser. --json, --quiet, --baseurl <url>, -f/--follow, rest = positional
 interface Flags {
   json: boolean;
   quiet: boolean;
@@ -148,7 +148,7 @@ function didYouMean(cmd: string): string {
   return hit ? `. did you mean '${hit}'?` : "";
 }
 
-// ── commands ─────────────────────────────────────────────────────────────
+// commands
 
 async function cmdStatus(base: string, flags: Flags) {
   const st = await getStatus(base);
@@ -409,13 +409,17 @@ function sleep(ms: number): Promise<void> {
 }
 
 async function cmdSpy(base: string, flags: Flags) {
+  // make sure the cobalt spy is loaded in the client either way
+  const ens = await tool(base, "ensure-remote-spy", {}).catch((e: ApiError): ToolResult => ({ error: e.message }));
+  if (ens.error) die(ens.error, ens.error.includes("active client") ? 2 : 1);
+
   if (!flags.follow) {
     const r = await tool(base, "get-remote-spy-logs", { limit: 25 });
     const v = unwrap(r);
     if (flags.json) return json({ result: v });
     return out(v);
   }
-  // spy needs the stream turned on first, then SSE kind=remote-call
+  // turn streaming on, then read the SSE remote-call feed
   await tool(base, "subscribe-remote", { enable: true });
   info(c.dim("tailing remote spy (ctrl-c to stop)…"));
   await streamKind(base, "remote-call", flags);
@@ -449,7 +453,7 @@ function formatEvent(data: unknown): string {
   return String(data);
 }
 
-// ── interactive luau repl ────────────────────────────────────────────────
+// interactive luau repl
 async function cmdRepl(base: string, flags: Flags) {
   // make sure something is connected before dropping into the prompt
   const st = await getStatus(base).catch(() => null);

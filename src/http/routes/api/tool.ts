@@ -85,6 +85,14 @@ export async function POST(req: IncomingMessage, res: ServerResponse): Promise<v
     // Set active client for this request
     if (clientId) setActiveClientId(clientId);
 
+    // set active client, no client dispatch needed
+    if (type === "set-active-client") {
+      const id = (params.clientId as string) || clientId;
+      if (!id) return jsonErr(res, "Missing 'clientId' parameter.");
+      setActiveClientId(id);
+      return jsonOk(res, { result: `Active client set to ${id}.` });
+    }
+
     // ── Script Grep (server-side search) ──────────────────────────────────────
     if (type === "script-grep") {
       const query = params.query as string;
@@ -272,6 +280,9 @@ export async function POST(req: IncomingMessage, res: ServerResponse): Promise<v
       "get-console-output": "get-console-output",
       "get-descendants-tree": "get-descendants-tree",
       "get-game-info": "get-game-info",
+      "ensure-remote-spy": "ensure-remote-spy",
+      "subscribe-remote": "subscribe-remote",
+      "get-remote-spy-logs": "get-remote-spy-logs",
     } as const satisfies Record<string, string>;
 
     const robloxType = dispatchTypes[type as keyof typeof dispatchTypes];
@@ -332,6 +343,15 @@ export async function POST(req: IncomingMessage, res: ServerResponse): Promise<v
       data.root = root;
       data.maxDepth = Math.min(Number(params.maxDepth) || 3, 10);
       if (params.classFilter) data.classFilter = params.classFilter;
+    } else if (type === "subscribe-remote") {
+      data.enable = params.enable !== false && params.enable !== "false";
+      if (typeof params.nameFilter === "string") data.nameFilter = params.nameFilter;
+      if (typeof params.direction === "string") data.direction = params.direction;
+    } else if (type === "get-remote-spy-logs") {
+      if (typeof params.direction === "string") data.direction = params.direction;
+      if (typeof params.remoteNameFilter === "string") data.remoteNameFilter = params.remoteNameFilter;
+      data.limit = Math.min(Number(params.limit) || 25, 200);
+      if (params.maxCallsPerRemote !== undefined) data.maxCallsPerRemote = Math.min(Number(params.maxCallsPerRemote) || 5, 50);
     }
 
     const callId = SendArbitraryDataToClient(robloxType, data, undefined, target.clientId);
