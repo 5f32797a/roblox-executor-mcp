@@ -2,12 +2,12 @@
   <img src=".github/og.svg" alt="Roblox Executor MCP" width="900"/>
 </p>
 
-<h1 align="center">Roblox Executor MCP <sup><code>v3.3.0</code></sup></h1>
+<h1 align="center">Roblox Executor MCP <sup><code>v3.4.0</code></sup></h1>
 <p align="center"><i>DexCodeSX fork. heavily rebuilt decompile pipeline, in game UI, version aware connector, push events, hot reload, device aware throttling.</i></p>
 
 <p align="center">
   <a href="#install"><img src="https://img.shields.io/badge/install-1m-8264ff?style=for-the-badge" alt="install"></a>
-  <a href="#new_in_v3"><img src="https://img.shields.io/badge/what's%20new-v3.3.0-50c8ff?style=for-the-badge" alt="whats new"></a>
+  <a href="#new_in_v3"><img src="https://img.shields.io/badge/what's%20new-v3.4.0-50c8ff?style=for-the-badge" alt="whats new"></a>
   <a href="#clients"><img src="https://img.shields.io/badge/mcp%20clients-8-22c55e?style=for-the-badge" alt="clients"></a>
   <a href="https://www.npmjs.com/package/roblox-mcp-server"><img src="https://img.shields.io/npm/v/roblox-mcp-server?style=for-the-badge&label=npm&color=cb3837" alt="npm"></a>
   <a href="https://gitlab.com/DexCodeSX/roblox-executor-mcp/-/pipelines"><img src="https://gitlab.com/DexCodeSX/roblox-executor-mcp/badges/main/pipeline.svg" alt="ci"></a>
@@ -42,7 +42,29 @@ upstream by `notpoiu`. this fork rebuilds the decompile path end to end and adds
 
 ---
 
-## <a id="new_in_v3"></a>new in v3.3.0
+## <a id="new_in_v3"></a>new in v3.4.0
+
+### run --watch (hot reload) and watch (live eval)
+
+two commands that turn the CLI into a real dev loop, both built on the same `execute` / `get-data-by-code` the dashboard already uses. no new server tools.
+
+```bash
+roblox run fly.lua -w          # re-exec the file every time you save it
+roblox watch 'return #game.Players:GetPlayers()' -n 1s
+```
+
+`run -w` watches the file and re-runs it on save. it wraps your code so each reload tears down the previous one first: register teardown with `STATE.onCleanup(fn)` and your `RenderStepped` loops / Drawing objects get disconnected before the new version runs, so repeated saves don't stack loops and lag the game out. `STATE` is a table that survives reloads (stash config/handles there). a compile or runtime error just warns and keeps watching, it never kills the connector.
+
+```lua
+-- fly.lua
+local RunService = game:GetService("RunService")
+local conn = RunService.RenderStepped:Connect(function() end)
+STATE.onCleanup(function() conn:Disconnect() end)   -- runs on next save
+STATE.count = (STATE.count or 0) + 1
+print("reloaded", STATE.count)
+```
+
+`watch` re-runs an eval on an interval and reprints (clears the screen in a tty). `-n` takes `500ms` / `2s` / `1m`, floored at 250ms so a typo can't hammer the game. both skip a tick if the previous call is still in flight, so slow responses never pile up. `--json` makes `watch` emit one `{t,result,error}` line per tick.
 
 ### a CLI for when you don't want the dashboard
 
@@ -54,6 +76,8 @@ roblox clients                         # list game clients
 roblox use <clientId>                  # pick the active one
 roblox eval 'return #game.Players:GetPlayers()'
 roblox exec -F fly.lua                 # load + run a local script
+roblox run fly.lua -w                  # hot reload on save
+roblox watch 'return tick()' -n 1s     # live eval loop
 roblox grep FireServer                 # search decompiled scripts
 roblox logs -f                         # tail console output
 roblox spy -f                          # tail remote spy
@@ -68,6 +92,14 @@ built for both humans and agents. `--json` flips every command to machine output
 roblox logs -f --json | jq -r .msg
 ROBLOX_MCP_URL=http://192.168.1.20:16384 roblox status
 ```
+
+---
+
+## new in v3.3.0
+
+### a CLI for when you don't want the dashboard
+
+the first cut of the `roblox` bin: `status`, `clients`, `use`, `exec`, `eval`, `grep`, `logs -f`, `spy -f`, `tree`, `info`, `repl`. zero deps, same `:16384` api as the dashboard, `--json` everywhere, tty-aware colors, exit codes 0/1/2.
 
 ---
 

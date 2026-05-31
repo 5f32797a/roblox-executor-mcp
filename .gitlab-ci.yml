@@ -19,6 +19,7 @@ build:
     - npx tsc --noEmit
     - npm run build
     - test -f dist/index.js
+    - test -f dist/cli/index.js
     - test -f dist/decompile/orchestrator.js
     - test -f dist/http/routes/api/decompile.js
     - test -f dist/http/routes/api/version.js

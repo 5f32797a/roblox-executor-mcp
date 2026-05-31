@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { createInterface } from "node:readline";
 import { resolveBaseUrl, getStatus, tool, events, ApiError, type ToolResult } from "./api.js";
-import { c, out, info, ok, die, json, table } from "./term.js";
+import { c, out, info, ok, warn, die, json, table } from "./term.js";
 
 // dist/cli/index.js -> ../../package.json. read it so version never drifts from a bump.
 const VERSION = (() => {
@@ -20,22 +20,38 @@ interface Flags {
   json: boolean;
   quiet: boolean;
   follow: boolean;
+  watch: boolean;
   baseurl: string | null;
   file: string | null;
+  every: string | null;
   _: string[];
 }
 function parse(argv: string[]): Flags {
-  const f: Flags = { json: false, quiet: false, follow: false, baseurl: null, file: null, _: [] };
+  const f: Flags = { json: false, quiet: false, follow: false, watch: false, baseurl: null, file: null, every: null, _: [] };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--json") f.json = true;
     else if (a === "--quiet" || a === "-q") f.quiet = true;
     else if (a === "--follow" || a === "-f") f.follow = true;
+    else if (a === "--watch" || a === "-w") f.watch = true;
     else if (a === "--baseurl") f.baseurl = argv[++i] ?? null;
     else if (a === "--file" || a === "-F") f.file = argv[++i] ?? null;
+    else if (a === "--every" || a === "--interval" || a === "-n") f.every = argv[++i] ?? null;
     else f._.push(a);
   }
   return f;
+}
+
+// "1500", "1.5s", "2m", "750ms" -> ms. used by watch --every.
+function parseDuration(s: string | null, fallbackMs: number): number {
+  if (!s) return fallbackMs;
+  const m = /^(\d+(?:\.\d+)?)(ms|s|m)?$/.exec(s.trim());
+  if (!m) return fallbackMs;
+  const n = parseFloat(m[1]);
+  const unit = m[2] ?? "ms";
+  if (unit === "s") return n * 1000;
+  if (unit === "m") return n * 60000;
+  return n;
 }
 
 // server returns {result} as a string, or {error}. unwrap to a clean value or die.
@@ -57,6 +73,8 @@ ${c.bold("commands")}
   use <clientId>         set the active client for following calls
   exec '<lua>'           run lua, fire-and-forget        (-F file to load from disk)
   eval '<lua>'           run lua and print what it returns
+  run <file.lua> [-w]    run a file; -w re-runs it on every save (hot reload)
+  watch '<lua>' [-n 1s]  re-run an eval on a loop, reprint each tick
   grep <pattern>         search decompiled scripts
   logs [-f]              console output  (-f tails live)
   spy [-f]               remote spy logs (-f tails live)
@@ -103,6 +121,10 @@ async function main() {
       return cmdExec(base, flags, quiet);
     case "eval":
       return cmdEval(base, flags);
+    case "run":
+      return cmdRun(base, flags);
+    case "watch":
+      return cmdWatch(base, flags);
     case "grep":
       return cmdGrep(base, flags);
     case "logs":
@@ -120,7 +142,7 @@ async function main() {
   }
 }
 
-const COMMANDS = ["status", "clients", "use", "exec", "eval", "grep", "logs", "spy", "tree", "info", "repl"];
+const COMMANDS = ["status", "clients", "use", "exec", "eval", "run", "watch", "grep", "logs", "spy", "tree", "info", "repl"];
 function didYouMean(cmd: string): string {
   const hit = COMMANDS.find((x) => x.startsWith(cmd[0] ?? "") && Math.abs(x.length - cmd.length) <= 2);
   return hit ? `. did you mean '${hit}'?` : "";
@@ -182,6 +204,140 @@ async function cmdEval(base: string, flags: Flags) {
   const v = unwrap(r);
   if (flags.json) return json({ result: v });
   out(v);
+}
+
+// wrap user source so a re-run tears down the previous run before starting.
+// STATE survives reloads (config/handles). STATE.onCleanup(fn) registers teardown
+// (disconnect connections, destroy drawings) so saves don't stack loops -> lag/crash.
+function hotWrap(src: string, label: string): string {
+  const lbl = label.replace(/[^\w.-]/g, "_");
+  // build via concat so the user source is never parsed by us, only by luau.
+  return [
+    `local genv = getgenv()`,
+    `genv.__roblox_cli = genv.__roblox_cli or {}`,
+    `local slot = genv.__roblox_cli["${lbl}"] or {}`,
+    `genv.__roblox_cli["${lbl}"] = slot`,
+    // run prior cleanups, swallow individual errors so one bad teardown can't block reload
+    `if slot.__cleanup then for _,fn in ipairs(slot.__cleanup) do pcall(fn) end end`,
+    `slot.__cleanup = {}`,
+    `slot.onCleanup = function(fn) if type(fn)=="function" then table.insert(slot.__cleanup, fn) end end`,
+    `genv.STATE = slot`,
+    `local body = function()`,
+    src,
+    `end`,
+    `local ok, err = pcall(body)`,
+    `if not ok then warn("[roblox cli:${lbl}] "..tostring(err)) end`,
+    `return ok and "applied" or ("error: "..tostring(err))`,
+  ].join("\n");
+}
+
+async function cmdRun(base: string, flags: Flags) {
+  const file = flags.file ?? flags._[0];
+  if (!file) die("usage: roblox run <file.lua> [-w]", 1);
+  const label = file.split(/[\\/]/).pop() || "live";
+
+  // returns true on a clean apply. watch mode ignores it (stays resilient),
+  // one-shot run uses it for the exit code.
+  async function reload(): Promise<boolean> {
+    let src: string;
+    try {
+      src = readFileSync(file, "utf8");
+    } catch (e) {
+      warn(`can't read ${file}: ${(e as Error).message}`);
+      return false;
+    }
+    // run + return status so we can show compile/runtime errors instead of going silent
+    const r = await tool(base, "get-data-by-code", { code: hotWrap(src, label) }).catch((e: ApiError): ToolResult => ({ error: e.message }));
+    if (r.error) {
+      warn(r.error);
+      return false;
+    }
+    const v = r.result ?? "";
+    if (v.startsWith("error:") || /^\[(compile|runtime|error)\]/.test(v) || /^Error:/.test(v)) {
+      warn(v);
+      return false;
+    }
+    if (!flags.quiet) ok(`${label} ${c.dim(stamp())}`);
+    return true;
+  }
+
+  if (!flags.watch) {
+    const okRun = await reload();
+    process.exit(okRun ? 0 : 1);
+  }
+  await reload();
+
+  info(c.dim(`watching ${file} (ctrl-c to stop)…`));
+  // editors fire multiple fs events per save, so debounce. and never let a reload
+  // overlap itself: if one is in flight when the timer fires, queue a single rerun.
+  let busy = false;
+  let queued = false;
+  let timer: NodeJS.Timeout | null = null;
+  const trigger = () => {
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(async () => {
+      if (busy) {
+        queued = true;
+        return;
+      }
+      busy = true;
+      do {
+        queued = false;
+        await reload();
+      } while (queued);
+      busy = false;
+    }, 200);
+  };
+  // lazy import so the rest of the cli has zero fs.watch overhead
+  const { watch } = await import("node:fs");
+  const w = watch(file, { persistent: true }, () => trigger());
+  process.on("SIGINT", () => {
+    w.close();
+    info("");
+    process.exit(0);
+  });
+  await new Promise(() => {}); // run until ctrl-c
+}
+
+async function cmdWatch(base: string, flags: Flags) {
+  const code = flags.file ? readFileSync(flags.file, "utf8") : flags._[0];
+  if (!code) die("usage: roblox watch '<lua that returns ...>' [-n 1s]", 1);
+  // floor at 250ms so a typo can't hammer the game into lag. default 1s.
+  const everyMs = Math.max(250, parseDuration(flags.every, 1000));
+
+  let stop = false;
+  process.on("SIGINT", () => {
+    stop = true;
+    info("");
+    process.exit(0);
+  });
+
+  const clear = process.stdout.isTTY ? "\x1b[2J\x1b[H" : "";
+  let busy = false;
+  while (!stop) {
+    if (!busy) {
+      busy = true;
+      const r = await tool(base, "get-data-by-code", { code }).catch((e: ApiError): ToolResult => ({ error: e.message }));
+      busy = false;
+      if (flags.json) {
+        out(JSON.stringify({ t: Date.now(), result: r.result ?? null, error: r.error ?? null }));
+      } else {
+        if (clear) process.stdout.write(clear);
+        info(c.dim(`every ${everyMs}ms  ${stamp()}  (ctrl-c to stop)`));
+        const v = r.result ?? "";
+        if (r.error) warn(r.error);
+        else if (v.startsWith("error:") || /^\[(compile|runtime|error)\]/.test(v) || /^Error:/.test(v)) warn(v);
+        else out(v || c.dim("nil"));
+      }
+    }
+    await sleep(everyMs);
+  }
+}
+
+function stamp(): string {
+  const d = new Date();
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
 }
 
 async function cmdGrep(base: string, flags: Flags) {
