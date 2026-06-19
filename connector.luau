@@ -1943,6 +1943,90 @@ while true do
         return { status = "unknown-action", action = action }
     end)
 
+    Bridge:BindToType("ensure-scanX", function(data)
+        if getgenv().scanX then
+            return { status = "already_loaded", version = getgenv().scanX.version }
+        end
+        local url = data.url or "https://gitlab.com/DexCodeSX/scanX/-/raw/main/scanX.lua"
+        -- headless so the AI calling this doesnt pop a window on the users screen
+        getgenv().scanX_headless = true
+        local ok, err = pcall(function()
+            loadstring(game:HttpGet(url), "scanX")()
+        end)
+        if not ok then
+            return { status = "error", error = tostring(err) }
+        end
+        local deadline = os.clock() + 6
+        while not getgenv().scanX and os.clock() < deadline do task.wait(0.05) end
+        if not getgenv().scanX then return { status = "no-global", url = url } end
+        return { status = "loaded", version = getgenv().scanX.version, url = url }
+    end)
+
+    -- scan getgc tables then search keys/values. unique vs other tools (raw memory search)
+    Bridge:BindToType("scanX-memory", function(data)
+        if not getgenv().scanX then return { status = "not-loaded" } end
+        local sx = getgenv().scanX
+        local limit = tonumber(data.limit) or 50
+        pcall(sx.scanMemory)
+        local ok, rows = pcall(sx.searchMemory, data.query or "", data.regex == true)
+        if not ok then return { status = "error", error = tostring(rows) } end
+        local out = {}
+        for i, r in ipairs(rows) do
+            out[i] = r
+            if i >= limit then break end
+        end
+        return { count = #out, results = out }
+    end)
+
+    Bridge:BindToType("scanX-remotes", function(data)
+        if not getgenv().scanX then return { status = "not-loaded" } end
+        local sx = getgenv().scanX
+        local limit = tonumber(data.limit) or 50
+        pcall(sx.scanRemotes)
+        local ok, rows = pcall(sx.searchRemotes, data.query or "", data.regex == true)
+        if not ok then return { status = "error", error = tostring(rows) } end
+        local out = {}
+        for i, r in ipairs(rows) do
+            out[i] = r
+            if i >= limit then break end
+        end
+        return { count = #out, results = out }
+    end)
+
+    -- heavy: decompiles every script. only fires when explicitly called
+    Bridge:BindToType("scanX-scripts", function(data)
+        if not getgenv().scanX then return { status = "not-loaded" } end
+        local sx = getgenv().scanX
+        local limit = tonumber(data.limit) or 50
+        pcall(sx.scanScripts)
+        local ok, rows = pcall(sx.searchScripts, data.query or "", data.regex == true)
+        if not ok then return { status = "error", error = tostring(rows) } end
+        local out = {}
+        for i, r in ipairs(rows) do
+            out[i] = r
+            if i >= limit then break end
+        end
+        return { count = #out, results = out }
+    end)
+
+    Bridge:BindToType("scanX-callers", function(data)
+        if not getgenv().scanX then return { status = "not-loaded" } end
+        local sx = getgenv().scanX
+        local name = data.name or ""
+        if name == "" then return { status = "missing-name" } end
+        -- callers come from the script index, so make sure it exists first
+        pcall(sx.scanScripts)
+        local ok, rows = pcall(sx.findCallers, name)
+        if not ok then return { status = "error", error = tostring(rows) } end
+        local limit = tonumber(data.limit) or 60
+        local out = {}
+        for i, r in ipairs(rows) do
+            out[i] = r
+            if i >= limit then break end
+        end
+        return { count = #out, results = out }
+    end)
+
     Bridge:WaitForDisconnect()
 
     if ActiveBridge == Bridge then

@@ -35,6 +35,12 @@ import registerScanConstants from "./impl/hydroxide/scan-constants.js";
 import registerListModules from "./impl/hydroxide/list-modules.js";
 import registerSpyClosure from "./impl/hydroxide/spy-closure.js";
 
+import registerEnsureScanX from "./impl/scanx/ensure-scanx.js";
+import registerScanXMemory from "./impl/scanx/search-memory.js";
+import registerScanXRemotes from "./impl/scanx/search-remotes.js";
+import registerScanXScripts from "./impl/scanx/search-scripts.js";
+import registerScanXCallers from "./impl/scanx/find-callers.js";
+
 export function registerAllTools(server: McpServer): void {
   registerSetActiveClient(server);
 
@@ -72,4 +78,10 @@ export function registerAllTools(server: McpServer): void {
   registerScanConstants(server);
   registerListModules(server);
   registerSpyClosure(server);
+
+  registerEnsureScanX(server);
+  registerScanXMemory(server);
+  registerScanXRemotes(server);
+  registerScanXScripts(server);
+  registerScanXCallers(server);
 }

@@ -2,12 +2,12 @@
   <img src=".github/og.svg" alt="Roblox Executor MCP" width="900"/>
 </p>
 
-<h1 align="center">Roblox Executor MCP <sup><code>v3.5.0</code></sup></h1>
+<h1 align="center">Roblox Executor MCP <sup><code>v3.6.0</code></sup></h1>
 <p align="center"><i>DexCodeSX fork. heavily rebuilt decompile pipeline, in game UI, version aware connector, push events, hot reload, device aware throttling.</i></p>
 
 <p align="center">
   <a href="#install"><img src="https://img.shields.io/badge/install-1m-8264ff?style=for-the-badge" alt="install"></a>
-  <a href="#new_in_v3"><img src="https://img.shields.io/badge/what's%20new-v3.5.0-50c8ff?style=for-the-badge" alt="whats new"></a>
+  <a href="#new_in_v3"><img src="https://img.shields.io/badge/what's%20new-v3.6.0-50c8ff?style=for-the-badge" alt="whats new"></a>
   <a href="#clients"><img src="https://img.shields.io/badge/mcp%20clients-8-22c55e?style=for-the-badge" alt="clients"></a>
   <a href="https://www.npmjs.com/package/roblox-mcp-server"><img src="https://img.shields.io/npm/v/roblox-mcp-server?style=for-the-badge&label=npm&color=cb3837" alt="npm"></a>
   <a href="https://gitlab.com/DexCodeSX/roblox-executor-mcp/-/pipelines"><img src="https://gitlab.com/DexCodeSX/roblox-executor-mcp/badges/main/pipeline.svg" alt="ci"></a>
@@ -42,7 +42,22 @@ upstream by `notpoiu`. this fork rebuilds the decompile path end to end and adds
 
 ---
 
-## <a id="new_in_v3"></a>new in v3.5.0
+## <a id="new_in_v3"></a>new in v3.6.0
+
+### scanX integration, raw memory search
+
+scanX loads like cobalt and hydroxide now. `ensure-scanX` pulls it from gitlab headless (no window on the user screen, it sets `scanX_headless` before load), then four query tools call into `getgenv().scanX` for data:
+
+- `scanX-memory` walks `getgc(true)` tables and matches on keys/values. this is the one thing no other tool does, raw memory search. good for anti-cheat config tables, cached remote tables, thresholds. cheap, getgc capped at 1500.
+- `scanX-remotes` indexes every remote/bindable and returns matches with how many scripts reference each.
+- `scanX-callers` returns the scripts that mention a remote name.
+- `scanX-scripts` searches decompiled sources. this one is heavy (decompiles the whole client on a cold index) so prefer the server side `script-grep` which searches already-cached sources. it's here for when grep has no index.
+
+every row comes back as plain serializable data, no Instances or live refs. results capped at 250.
+
+---
+
+## new in v3.5.0
 
 ### spy -f actually streams now, and use works
 
