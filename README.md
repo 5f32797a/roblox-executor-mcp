@@ -30,6 +30,8 @@
 
 each file has the exact config path, JSON shape, and copy paste snippet for that client. all of them boot the server with `npx -y roblox-mcp-server`, no clone or build needed.
 
+new here? [tutorial.md](./tutorial.md) walks the whole thing end to end, install node, wire up your client, load the connector, per platform (termux/android, macos, windows, linux) plus the cross-device setup.
+
 running the AI on a different machine than Roblox (e.g. Delta on Android, AI on a laptop)? see [docs/advanced.md](./docs/advanced.md) for the `--baseurl` relay and connector options.
 
 ---
