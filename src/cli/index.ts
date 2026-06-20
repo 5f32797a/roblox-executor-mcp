@@ -21,19 +21,21 @@ interface Flags {
   quiet: boolean;
   follow: boolean;
   watch: boolean;
+  copy: boolean;
   baseurl: string | null;
   file: string | null;
   every: string | null;
   _: string[];
 }
 function parse(argv: string[]): Flags {
-  const f: Flags = { json: false, quiet: false, follow: false, watch: false, baseurl: null, file: null, every: null, _: [] };
+  const f: Flags = { json: false, quiet: false, follow: false, watch: false, copy: false, baseurl: null, file: null, every: null, _: [] };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--json") f.json = true;
     else if (a === "--quiet" || a === "-q") f.quiet = true;
     else if (a === "--follow" || a === "-f") f.follow = true;
     else if (a === "--watch" || a === "-w") f.watch = true;
+    else if (a === "--copy" || a === "-c") f.copy = true;
     else if (a === "--baseurl") f.baseurl = argv[++i] ?? null;
     else if (a === "--file" || a === "-F") f.file = argv[++i] ?? null;
     else if (a === "--every" || a === "--interval" || a === "-n") f.every = argv[++i] ?? null;
@@ -80,6 +82,7 @@ ${c.bold("commands")}
   spy [-f]               remote spy logs (-f tails live)
   tree <path>            descendants tree under an instance path
   info                   game place/job info
+  loader [-c]            print the executor loadstring for this server (-c copies)
   repl                   interactive luau prompt
 
 ${c.bold("flags")}
@@ -135,6 +138,8 @@ async function main() {
       return cmdTree(base, flags);
     case "info":
       return cmdInfo(base, flags);
+    case "loader":
+      return cmdLoader(base, flags);
     case "repl":
       return cmdRepl(base, flags);
     default:
@@ -142,7 +147,7 @@ async function main() {
   }
 }
 
-const COMMANDS = ["status", "clients", "use", "exec", "eval", "run", "watch", "grep", "logs", "spy", "tree", "info", "repl"];
+const COMMANDS = ["status", "clients", "use", "exec", "eval", "run", "watch", "grep", "logs", "spy", "tree", "info", "loader", "repl"];
 function didYouMean(cmd: string): string {
   const hit = COMMANDS.find((x) => x.startsWith(cmd[0] ?? "") && Math.abs(x.length - cmd.length) <= 2);
   return hit ? `. did you mean '${hit}'?` : "";
@@ -363,6 +368,56 @@ async function cmdInfo(base: string, flags: Flags) {
   const v = unwrap(r);
   if (flags.json) return json({ result: v });
   out(v);
+}
+
+// build the executor loadstring for THIS server. base is whatever resolveBaseUrl gave us
+// (env, --baseurl, or default), so a cross-machine setup just works without a separate flag.
+function buildLoader(base: string): string {
+  // connector wants host:port, no scheme. default stays localhost:16384 like the connector's fallback
+  let bridge = base.replace(/^https?:\/\//, "").replace(/\/+$/, "");
+  if (!bridge) bridge = "localhost:16384";
+  if (bridge === "localhost:16384") {
+    return `local bridgeUrl = getgenv().BridgeURL or "localhost:16384"\nloadstring(game:HttpGet("http://" .. bridgeUrl .. "/script.luau"))()`;
+  }
+  return `getgenv().BridgeURL = "${bridge}"\nlocal bridgeUrl = getgenv().BridgeURL\nloadstring(game:HttpGet("http://" .. bridgeUrl .. "/script.luau"))()`;
+}
+
+// best-effort clipboard. returns the tool that worked or null. dont throw, copy is a nicety
+async function clip(text: string): Promise<string | null> {
+  const { spawn } = await import("node:child_process");
+  const tries: [string, string[]][] = process.platform === "darwin"
+    ? [["pbcopy", []]]
+    : process.platform === "win32"
+    ? [["clip", []]]
+    : [["wl-copy", []], ["xclip", ["-selection", "clipboard"]], ["xsel", ["--clipboard", "--input"]], ["termux-clipboard-set", []]];
+  for (const [bin, args] of tries) {
+    const okd = await new Promise<boolean>((res) => {
+      try {
+        const p = spawn(bin, args, { stdio: ["pipe", "ignore", "ignore"] });
+        p.on("error", () => res(false));
+        p.on("close", (code) => res(code === 0));
+        p.stdin.end(text);
+      } catch {
+        res(false);
+      }
+    });
+    if (okd) return bin;
+  }
+  return null;
+}
+
+async function cmdLoader(base: string, flags: Flags) {
+  const snippet = buildLoader(base);
+  if (flags.json) {
+    out(JSON.stringify({ loader: snippet, bridge: base.replace(/^https?:\/\//, "").replace(/\/+$/, "") || "localhost:16384" }));
+    return;
+  }
+  out(snippet);
+  if (flags.copy) {
+    const used = await clip(snippet);
+    if (used) ok(`copied to clipboard (${used})`);
+    else warn("couldn't copy, no clipboard tool found");
+  }
 }
 
 async function cmdLogs(base: string, flags: Flags) {

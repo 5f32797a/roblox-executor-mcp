@@ -2,12 +2,12 @@
   <img src=".github/og.svg" alt="Roblox Executor MCP" width="900"/>
 </p>
 
-<h1 align="center">Roblox Executor MCP <sup><code>v3.6.0</code></sup></h1>
+<h1 align="center">Roblox Executor MCP <sup><code>v3.7.0</code></sup></h1>
 <p align="center"><i>DexCodeSX fork. heavily rebuilt decompile pipeline, in game UI, version aware connector, push events, hot reload, device aware throttling.</i></p>
 
 <p align="center">
   <a href="#install"><img src="https://img.shields.io/badge/install-1m-8264ff?style=for-the-badge" alt="install"></a>
-  <a href="#new_in_v3"><img src="https://img.shields.io/badge/what's%20new-v3.6.0-50c8ff?style=for-the-badge" alt="whats new"></a>
+  <a href="#new_in_v3"><img src="https://img.shields.io/badge/what's%20new-v3.7.0-50c8ff?style=for-the-badge" alt="whats new"></a>
   <a href="#clients"><img src="https://img.shields.io/badge/mcp%20clients-8-22c55e?style=for-the-badge" alt="clients"></a>
   <a href="https://www.npmjs.com/package/roblox-mcp-server"><img src="https://img.shields.io/npm/v/roblox-mcp-server?style=for-the-badge&label=npm&color=cb3837" alt="npm"></a>
   <a href="https://gitlab.com/DexCodeSX/roblox-executor-mcp/-/pipelines"><img src="https://gitlab.com/DexCodeSX/roblox-executor-mcp/badges/main/pipeline.svg" alt="ci"></a>
@@ -42,7 +42,20 @@ upstream by `notpoiu`. this fork rebuilds the decompile path end to end and adds
 
 ---
 
-## <a id="new_in_v3"></a>new in v3.6.0
+## <a id="new_in_v3"></a>new in v3.7.0
+
+### loader command
+
+`roblox loader` prints the executor loadstring for whatever server you're pointed at. it reads the same base url everything else does (`$ROBLOX_MCP_URL`, `--baseurl`, or the default), so on a cross-machine setup it bakes the right `BridgeURL` into the snippet for you instead of making you remember the ip. pipe it, or `-c` to drop it on the clipboard (pbcopy/clip/wl-copy/xclip/xsel/termux-clipboard-set, whichever's there). `--json` gives `{loader, bridge}`.
+
+```
+roblox loader                              # localhost
+roblox loader --baseurl http://192.168.1.20:16384 -c
+```
+
+---
+
+## new in v3.6.0
 
 ### scanX integration, raw memory search
 
