@@ -8,7 +8,7 @@ export default function register(server: McpServer): void {
         {
             title: "Ensure scanX is loaded",
             description:
-                "Load scanX inside the active client headless (no window drawn). Adds getgenv().scanX and exposes memory/remote/script search + remote caller cross-ref. Required before any scanX-* tool. Default URL pulls the gitlab main branch.",
+                "Call this once to set up scanX before using any scanX-memory, scanX-remotes, scanX-scripts, or scanX-callers tool. It loads the scanX toolkit headless (no window) into the active client and exposes getgenv().scanX for raw memory, remote, and script-caller search. Default URL pulls the gitlab main branch.",
             inputSchema: z.object({
                 url: z
                     .string()

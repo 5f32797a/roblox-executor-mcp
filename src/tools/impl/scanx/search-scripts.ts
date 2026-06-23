@@ -8,7 +8,7 @@ export default function register(server: McpServer): void {
         {
             title: "Search decompiled scripts (client-side, heavy)",
             description:
-                "Decompile every script in the client then return matches with hit counts. HEAVY: first call decompiles the whole client and can take a while. Prefer the server-side `script-grep` tool which searches already-cached sources. Use this only when script-grep has no index. Requires ensure-scanX first.",
+                "When you need to search across all client scripts but the server-side script-grep reports no index yet, this decompiles every script in the client and returns matches with hit counts. This searches script SOURCE, not live tables, so for an exact word or string literal script-grep is the tool. Prefer script-grep whenever it has a cached index, since this is HEAVY: the first call decompiles the whole client and can take a while. Only reach for it when script-grep can't help. Call ensure-scanX first.",
             inputSchema: z.object({
                 query: z
                     .string()

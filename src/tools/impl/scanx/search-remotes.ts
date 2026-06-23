@@ -8,7 +8,7 @@ export default function register(server: McpServer): void {
         {
             title: "Search remotes by name",
             description:
-                "Index every RemoteEvent/RemoteFunction/UnreliableRemoteEvent/Bindable in the client then return matches by name, with how many scripts reference each (callerCount). Requires ensure-scanX first.",
+                "When you need to find a remote by name and see how heavily it's used, use this rather than manually enumerating descendants in get-data-by-code. It indexes every RemoteEvent, RemoteFunction, UnreliableRemoteEvent, and Bindable in the client and returns name matches with a callerCount showing how many scripts reference each, so you can spot the real gameplay remote fast. Call ensure-scanX first.",
             inputSchema: z.object({
                 query: z
                     .string()

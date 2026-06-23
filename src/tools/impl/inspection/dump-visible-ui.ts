@@ -8,7 +8,7 @@ export default function register(server: McpServer): void {
     {
       title: "Dump visible UI elements from PlayerGui + CoreGui",
       description:
-        "Walks PlayerGui + gethui() + CoreGui for visible GUI elements (ScreenGui, Frame, TextLabel, TextButton, ImageButton, TextBox, ImageLabel) with AbsoluteSize > 0. Returns a flat text tree with path, class, position, size, and text content. Tiny payload (few KB) vs screenshot. Skips Drawing API visuals — use screenshot-mobile for those.",
+        "When you need to see what UI is on screen (to find a button path for click-button, read a label, or understand the current menu), use this before reaching for a screenshot or hand-writing a PlayerGui walk via get-data-by-code. It walks PlayerGui, gethui(), and CoreGui for visible elements (ScreenGui, Frame, TextLabel, TextButton, ImageButton, TextBox, ImageLabel with AbsoluteSize > 0) and returns a clean flat tree with path, class, position, size, and text. Payload is a few KB versus a full screenshot, and it saves you writing the recursive traversal yourself. Skips Drawing API visuals, use a screenshot for those.",
       inputSchema: z.object({
         interactiveOnly: z
           .boolean()

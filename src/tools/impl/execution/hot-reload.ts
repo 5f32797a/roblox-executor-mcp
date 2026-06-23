@@ -13,7 +13,7 @@ export default function register(server: McpServer): void {
     {
       title: "Push a Luau chunk to the active client and re-execute",
       description:
-        "Re-exec a Luau chunk on the active client. Either `source` (inline) or `filePath` (server-local). User code accesses persistent state via getgenv().STATE between reloads. Returns compile/runtime status.",
+        "When you are iterating on a script and want to re-run an edited version without losing accumulated state, use this instead of repeatedly pasting code through execute. It re-execs a Luau chunk (inline `source` or a server-local `filePath`) and preserves data across reloads via getgenv().STATE, so loops, hooks, and counters survive between edits, and it returns compile and runtime status so you see failures immediately. Good for the edit-run-edit dev loop where a fresh execute would reset everything.",
       inputSchema: z.object({
         source: z.string().describe("Inline Luau source").optional(),
         filePath: z.string().describe("Absolute or relative path on the server to load").optional(),

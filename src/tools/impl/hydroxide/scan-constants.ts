@@ -8,7 +8,7 @@ export default function register(server: McpServer): void {
         {
             title: "Scan closure bytecode constants",
             description:
-                "Walk every non-executor closure in getgc() and return constants matching the query substring. Use for finding hardcoded error strings, remote names, kick messages. Requires ensure-hydroxide first.",
+                "When you are hunting a hardcoded string baked into game code (an error/kick message, a remote name, a magic password) and only know roughly what it says, use this rather than writing your own getgc constant loop. It walks every non-executor closure, matches constant reprs against your query substring, and returns capped serialized hits, handling the GC traversal and your-own-closure filtering for you. Requires ensure-hydroxide first.",
             inputSchema: z.object({
                 query: z
                     .string()

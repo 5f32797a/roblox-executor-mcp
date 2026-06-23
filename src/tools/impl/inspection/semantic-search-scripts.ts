@@ -55,7 +55,7 @@ export default function register(server: McpServer): void {
     {
       title: "Semantically search scripts in the game",
       description:
-        "Find decompiled Roblox scripts by behavior using semantic embeddings. Use when exact identifiers are unknown; use script-grep for exact text or regex.",
+        "When you know what some code does but not what it is named (e.g. \"the script that kicks players for speeding\" or \"handles the daily reward popup\"), use this to find it by behavior via semantic embeddings, rather than guessing identifiers for script-grep or grepping blindly. It searches the decompiled script index and ranks by meaning, which finds the right file when you cannot predict the exact text. Use script-grep instead when you do know an exact identifier or regex pattern.",
       inputSchema: z.object({
         query: z
           .string()

@@ -8,7 +8,7 @@ export default function register(server: McpServer): void {
         {
             title: "Hook + log arbitrary closure calls",
             description:
-                "Hook any Lua function and log every call with stringified arguments. Actions: start (needs getter expression returning a function), stop (needs id), list, logs (needs id). Holds at most 50 entries per spy. Useful for non-remote AC checks like local damage validators.",
+                "When you need to see what a specific Lua function is actually being called with at runtime (a local damage validator, a sanity check, a non-remote AC routine a remote spy won't catch), use this to hook it and capture live call args instead of writing and managing your own hookfunction plumbing. You pass a getter expression that resolves to the function and it logs each call with stringified arguments. Actions: start (needs getter expression returning a function), stop (needs id), list, logs (needs id). Holds at most 50 entries per spy. Requires ensure-hydroxide first.",
             inputSchema: z.object({
                 action: z
                     .enum(["start", "stop", "list", "logs"])

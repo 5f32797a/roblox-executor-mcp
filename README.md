@@ -2,12 +2,12 @@
   <img src=".github/og.svg" alt="Roblox Executor MCP" width="900"/>
 </p>
 
-<h1 align="center">Roblox Executor MCP <sup><code>v3.8.0</code></sup></h1>
+<h1 align="center">Roblox Executor MCP <sup><code>v3.8.1</code></sup></h1>
 <p align="center"><i>DexCodeSX fork. heavily rebuilt decompile pipeline, in game UI, version aware connector, push events, hot reload, device aware throttling.</i></p>
 
 <p align="center">
   <a href="#install"><img src="https://img.shields.io/badge/install-1m-8264ff?style=for-the-badge" alt="install"></a>
-  <a href="#new_in_v3"><img src="https://img.shields.io/badge/what's%20new-v3.8.0-50c8ff?style=for-the-badge" alt="whats new"></a>
+  <a href="#new_in_v3"><img src="https://img.shields.io/badge/what's%20new-v3.8.1-50c8ff?style=for-the-badge" alt="whats new"></a>
   <a href="#clients"><img src="https://img.shields.io/badge/mcp%20clients-8-22c55e?style=for-the-badge" alt="clients"></a>
   <a href="https://www.npmjs.com/package/roblox-mcp-server"><img src="https://img.shields.io/npm/v/roblox-mcp-server?style=for-the-badge&label=npm&color=cb3837" alt="npm"></a>
   <a href="https://gitlab.com/DexCodeSX/roblox-executor-mcp/-/pipelines"><img src="https://gitlab.com/DexCodeSX/roblox-executor-mcp/badges/main/pipeline.svg" alt="ci"></a>
@@ -44,7 +44,15 @@ upstream by `notpoiu`. this fork rebuilds the decompile path end to end and adds
 
 ---
 
-## <a id="new_in_v3"></a>new in v3.8.0
+## <a id="new_in_v3"></a>new in v3.8.1
+
+### tool descriptions rewritten so the model actually uses them
+
+the power tools (scanX, hydroxide, hot-reload, the remote spy) were described in exploit-dev shorthand, "adds getgenv().scanX", "scan getgc(true) tables", which tells the model the mechanism but never when to reach for it. since the model always has get-data-by-code to write raw lua itself, it just did that and never touched the specialized tools. rewrote every one of those descriptions trigger-first: lead with the situation ("when you need to find a config table in memory...") and say why it beats writing the lua yourself (pre-built, capped, clean rows). added disambiguators where two tools overlapped (memory table vs closure upvalue) and pushed subscribe-remote to be the answer for "which remote does this action fire" instead of a hand-written __namecall hook. descriptions only, no behavior change.
+
+---
+
+## new in v3.8.0
 
 ### http poll path stops dropping commands
 

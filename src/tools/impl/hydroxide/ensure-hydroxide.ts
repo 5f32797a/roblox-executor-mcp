@@ -8,7 +8,7 @@ export default function register(server: McpServer): void {
         {
             title: "Ensure Hydroxide is loaded",
             description:
-                "Load MC-Hydroxide (Upbolt fork) inside the active client. Adds getgenv().oh and exposes upvalue + constant + closure spy scanners. Required before any hydroxide-* tool. Default URL pulls the gitlab CI release bundle.",
+                "Call this first when you plan to inspect closure internals (upvalues, constants, or live call args) to crack an anti-cheat or find hardcoded values, then use the hydroxide-* tools. It loads the MC-Hydroxide (Upbolt fork) bundle into the client and exposes getgenv().oh plus the upvalue/constant/closure scanners, so you do not hand-roll a getgc walk. Default URL pulls the gitlab CI release bundle.",
             inputSchema: z.object({
                 url: z
                     .string()

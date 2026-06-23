@@ -9,7 +9,7 @@ export default function register(server: McpServer): void {
     {
       title: "Stream remote spy events from the active client",
       description:
-        "Toggles remote-spy event streaming on the active client. Connector pushes deltas as bridge events (kind=remote-call). Returns recent events from the in-memory ring so the model can read what already fired without waiting for the next call. Subscribe to /api/events?kind=remote-call for a live SSE feed.",
+        "Use this to DISCOVER which remote an in-game action fires (enable it, do the action like buying an item or clicking a part, then read the backlog) or to watch remotes live as you interact, instead of hand-writing a __namecall / FireServer hook in get-data-by-code. It turns on remote-spy event streaming and returns recent events from the in-memory ring immediately so you can read what already fired without waiting, and supports direction and name filters. Call ensure-remote-spy first to load the spy. A live SSE feed is also at /api/events?kind=remote-call.",
       inputSchema: z.object({
         enable: z
           .boolean()

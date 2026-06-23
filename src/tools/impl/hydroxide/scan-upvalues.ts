@@ -8,7 +8,7 @@ export default function register(server: McpServer): void {
         {
             title: "Scan closure upvalues across the GC",
             description:
-                "Walk every non-executor closure in getgc() and return upvalues matching the query substring (case-insensitive, matches type or string repr). Use for finding anti-cheat config tables, walkspeed limits, kick thresholds. Requires ensure-hydroxide first.",
+                "When you need to find an anti-cheat config or a live threshold value (walkspeed clamp, kick limit, godmode flag) captured inside a closure's upvalue, reach for this before hand-coding a getgc upvalue walk. It scans every non-executor closure, matches upvalue values or types against your query, and returns clean capped rows you can then trace back to setupvalue, skipping the GC bookkeeping. Use this when the value lives inside a closure; if it's a standalone table with keys/values you can name, use scanX-memory instead. Requires ensure-hydroxide first.",
             inputSchema: z.object({
                 query: z
                     .string()

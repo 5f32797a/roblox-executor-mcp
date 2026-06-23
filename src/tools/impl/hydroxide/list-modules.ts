@@ -8,7 +8,7 @@ export default function register(server: McpServer): void {
         {
             title: "List loaded ModuleScripts",
             description:
-                "Returns every require'd ModuleScript in the client via getloadedmodules(). Filter by path substring. Cheaper read-only alternative to walking game:GetDescendants. Requires ensure-hydroxide first.",
+                "When you need to find which ModuleScripts are actually loaded and running (to locate an AC module, a remote wrapper, or game logic by path), use this instead of writing a game:GetDescendants walk. It enumerates every require'd ModuleScript via getloadedmodules(), filters by path substring, and returns clean serialized rows, read-only and cheaper than a full descendant scan. Requires ensure-hydroxide first.",
             inputSchema: z.object({
                 query: z
                     .string()

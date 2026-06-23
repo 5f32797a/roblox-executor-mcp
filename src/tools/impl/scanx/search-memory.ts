@@ -8,7 +8,7 @@ export default function register(server: McpServer): void {
         {
             title: "Search GC tables by key/value",
             description:
-                "Scan getgc(true) tables in the active client then return rows whose keys or values match the query. The one thing other tools don't do: raw memory search. Use for anti-cheat config tables, cached remote tables, thresholds. Cheap (getgc capped 1500). Requires ensure-scanX first.",
+                "When you need to find a live table in client memory by its keys or values, such as an anti-cheat config, a cached remote table, or a speed/health threshold, use this instead of hand-writing a getgc(true) loop in get-data-by-code. It walks the GC for you and returns clean serialized rows that matched, capped at 1500 entries so it stays cheap and won't hang the client. This is the one search that does raw memory. Use it when the thing is a standalone table with keys/values you can name; if the value is captured inside a closure (an upvalue) rather than a plain table, use hydroxide-scan-upvalues instead. Call ensure-scanX first.",
             inputSchema: z.object({
                 query: z
                     .string()
