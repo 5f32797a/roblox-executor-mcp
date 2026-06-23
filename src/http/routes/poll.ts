@@ -1,7 +1,8 @@
 import type { IncomingMessage, ServerResponse } from "http";
 import { getClientById } from "../../bridge/handlers/shared/registry.js";
+import { HTTP_POLL_HOLD } from "../../config.js";
 
-export function GET(_req: IncomingMessage, res: ServerResponse, url: URL): void {
+export function GET(req: IncomingMessage, res: ServerResponse, url: URL): void {
   const clientId = url.searchParams.get("clientId");
   if (!clientId) {
     res.writeHead(400);
@@ -18,13 +19,36 @@ export function GET(_req: IncomingMessage, res: ServerResponse, url: URL): void 
 
   client.lastHttpPoll = Date.now();
 
-  if (client.pendingHttpCommand) {
-    const cmd = client.pendingHttpCommand;
-    client.pendingHttpCommand = null;
+  // got commands waiting, ship the whole batch as an array
+  if (client.pendingHttpCommands.length > 0) {
+    const batch = client.pendingHttpCommands;
+    client.pendingHttpCommands = [];
     res.writeHead(200, { "Content-Type": "application/json" });
-    res.end(cmd);
-  } else {
-    res.writeHead(204);
-    res.end();
+    res.end(JSON.stringify(batch));
+    return;
   }
+
+  // nothing queued, park the response. SendToClient resolves us early when a command lands,
+  // otherwise we time out at HTTP_POLL_HOLD (kept under the liveness window so we dont flap)
+  let done = false;
+  const finish = (commands: string[]) => {
+    if (done) return;
+    done = true;
+    clearTimeout(timer);
+    if (client.pendingPollResolve === finish) client.pendingPollResolve = null;
+    if (commands.length > 0) {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(commands));
+    } else {
+      res.writeHead(204);
+      res.end();
+    }
+  };
+
+  // if an older poll was somehow still parked, release it empty before taking the slot
+  if (client.pendingPollResolve) client.pendingPollResolve([]);
+  client.pendingPollResolve = finish;
+
+  const timer = setTimeout(() => finish([]), HTTP_POLL_HOLD);
+  req.on("close", () => finish([]));
 }

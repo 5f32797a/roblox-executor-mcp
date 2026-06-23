@@ -473,6 +473,7 @@ local HTTPBridge = setmetatable({}, {__index = BaseBridge}); do
             local consecutiveFailures = 0
             
             while self.Connected do
+                local gotCommands = false
                 local success, _ = pcall(function()
                     local pollUrl = "http://" .. BridgeURL .. "/poll"
                     if self.ClientId then
@@ -494,37 +495,51 @@ local HTTPBridge = setmetatable({}, {__index = BaseBridge}); do
                     end
                     
                     consecutiveFailures = 0
-    
+
                     --// Handle response \\--
-                    if response.Body and response.Body ~= "" then
+                    if response.StatusCode == 200 and response.Body and response.Body ~= "" then
                         local data = HttpService:JSONDecode(response.Body)
-                        if data == nil or data.type == nil then return end
-                        
-                        task.spawn(function()
-                            local result = self:HandleMessage(data)
-                            if result == nil then return end
-                            
-                            --// Send response back \\--
-                            request({
-                                Url = "http://" .. BridgeURL .. "/respond",
-                                Method = "POST",
-                                Headers = {
-                                    ["Content-Type"] = "application/json"
-                                },
-                                Body = HttpService:JSONEncode(result)
-                            })
-                        end)
+
+                        --// server now batches: array of commands, or a single object (older shape) \\--
+                        local commands = data
+                        if data.type ~= nil then
+                            commands = { data }
+                        end
+
+                        for _, command in ipairs(commands) do
+                            if command and command.type ~= nil then
+                                task.spawn(function()
+                                    local result = self:HandleMessage(command)
+                                    if result == nil then return end
+
+                                    --// Send response back \\--
+                                    request({
+                                        Url = "http://" .. BridgeURL .. "/respond",
+                                        Method = "POST",
+                                        Headers = {
+                                            ["Content-Type"] = "application/json"
+                                        },
+                                        Body = HttpService:JSONEncode(result)
+                                    })
+                                end)
+                            end
+                        end
+
+                        gotCommands = #commands > 0
                     end
                 end)
-    
+
                 if not success then
                     consecutiveFailures += 1
                     if consecutiveFailures >= 3 then
                         self.Connected = false
                     end
                 end
-    
-                task.wait(self.PollInterval)
+
+                -- server long-polls now so it already held the connection. only sleep when idle
+                if not gotCommands then
+                    task.wait(self.PollInterval)
+                end
             end
         end)
     

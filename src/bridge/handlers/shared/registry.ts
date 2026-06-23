@@ -42,7 +42,8 @@ export function registerClient(info: {
     transport: info.transport,
     ws: info.ws,
     lastHttpPoll: Date.now(),
-    pendingHttpCommand: null,
+    pendingHttpCommands: [],
+    pendingPollResolve: null,
   };
   clientRegistry.set(clientId, entry);
   if (info.ws) {
@@ -58,6 +59,12 @@ export function unregisterClient(clientId: string): void {
   const entry = clientRegistry.get(clientId);
   if (entry?.ws) {
     wsToClientId.delete(entry.ws);
+  }
+  // release a parked long-poll so its request doesnt hang after the client is gone
+  if (entry?.pendingPollResolve) {
+    const flush = entry.pendingPollResolve;
+    entry.pendingPollResolve = null;
+    flush([]);
   }
   clientRegistry.delete(clientId);
   clearScriptSourceIndex(clientId);

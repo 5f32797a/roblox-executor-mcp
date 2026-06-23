@@ -2,12 +2,12 @@
   <img src=".github/og.svg" alt="Roblox Executor MCP" width="900"/>
 </p>
 
-<h1 align="center">Roblox Executor MCP <sup><code>v3.7.0</code></sup></h1>
+<h1 align="center">Roblox Executor MCP <sup><code>v3.8.0</code></sup></h1>
 <p align="center"><i>DexCodeSX fork. heavily rebuilt decompile pipeline, in game UI, version aware connector, push events, hot reload, device aware throttling.</i></p>
 
 <p align="center">
   <a href="#install"><img src="https://img.shields.io/badge/install-1m-8264ff?style=for-the-badge" alt="install"></a>
-  <a href="#new_in_v3"><img src="https://img.shields.io/badge/what's%20new-v3.7.0-50c8ff?style=for-the-badge" alt="whats new"></a>
+  <a href="#new_in_v3"><img src="https://img.shields.io/badge/what's%20new-v3.8.0-50c8ff?style=for-the-badge" alt="whats new"></a>
   <a href="#clients"><img src="https://img.shields.io/badge/mcp%20clients-8-22c55e?style=for-the-badge" alt="clients"></a>
   <a href="https://www.npmjs.com/package/roblox-mcp-server"><img src="https://img.shields.io/npm/v/roblox-mcp-server?style=for-the-badge&label=npm&color=cb3837" alt="npm"></a>
   <a href="https://gitlab.com/DexCodeSX/roblox-executor-mcp/-/pipelines"><img src="https://gitlab.com/DexCodeSX/roblox-executor-mcp/badges/main/pipeline.svg" alt="ci"></a>
@@ -44,7 +44,15 @@ upstream by `notpoiu`. this fork rebuilds the decompile path end to end and adds
 
 ---
 
-## <a id="new_in_v3"></a>new in v3.7.0
+## <a id="new_in_v3"></a>new in v3.8.0
+
+### http poll path stops dropping commands
+
+clients on the http fallback transport (no websocket) used to have a single command mailbox on the server, so if two tool calls landed inside the same 100ms poll window the first one got clobbered and silently lost. now the server queues commands per client and the poll long-holds: it parks the request and hands back the whole batch the instant a command arrives (or after 8s idle), and the connector runs the batch and only sleeps when there was nothing. fewer round trips, no dropped commands. the hold is kept under the 10s liveness window so a parked poll can't read as stale and flap the client out. connector bumped, ported the idea from upstream PR #20 without the extra knobs.
+
+---
+
+## new in v3.7.0
 
 ### loader command
 

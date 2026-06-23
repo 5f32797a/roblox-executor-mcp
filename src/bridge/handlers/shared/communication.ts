@@ -1,6 +1,6 @@
 import crypto from "crypto";
 import { WebSocket } from "ws";
-import { TOOL_RESPONSE_TIMEOUT } from "../../../config.js";
+import { TOOL_RESPONSE_TIMEOUT, MAX_PENDING_HTTP_COMMANDS } from "../../../config.js";
 import type {
   DispatchResult,
   InstanceRole,
@@ -56,7 +56,19 @@ export function SendToClient(target: RobloxClient, message: string): void {
   if (target.transport === "ws" && target.ws && target.ws.readyState === WebSocket.OPEN) {
     target.ws.send(message);
   } else if (target.transport === "http") {
-    target.pendingHttpCommand = message;
+    // queue instead of overwrite, a second dispatch inside the poll window used to clobber the first
+    target.pendingHttpCommands.push(message);
+    if (target.pendingHttpCommands.length > MAX_PENDING_HTTP_COMMANDS) {
+      target.pendingHttpCommands.shift();
+    }
+    // if a poll is parked waiting, hand it the batch right now instead of making it time out
+    if (target.pendingPollResolve) {
+      const flush = target.pendingPollResolve;
+      target.pendingPollResolve = null;
+      const batch = target.pendingHttpCommands;
+      target.pendingHttpCommands = [];
+      flush(batch);
+    }
   }
 }
 
