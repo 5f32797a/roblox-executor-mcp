@@ -2,12 +2,12 @@
   <img src=".github/og.svg" alt="Roblox Executor MCP" width="900"/>
 </p>
 
-<h1 align="center">Roblox Executor MCP <sup><code>v3.8.1</code></sup></h1>
+<h1 align="center">Roblox Executor MCP <sup><code>v3.8.2</code></sup></h1>
 <p align="center"><i>DexCodeSX fork. heavily rebuilt decompile pipeline, in game UI, version aware connector, push events, hot reload, device aware throttling.</i></p>
 
 <p align="center">
   <a href="#install"><img src="https://img.shields.io/badge/install-1m-8264ff?style=for-the-badge" alt="install"></a>
-  <a href="#new_in_v3"><img src="https://img.shields.io/badge/what's%20new-v3.8.1-50c8ff?style=for-the-badge" alt="whats new"></a>
+  <a href="#new_in_v3"><img src="https://img.shields.io/badge/what's%20new-v3.8.2-50c8ff?style=for-the-badge" alt="whats new"></a>
   <a href="#clients"><img src="https://img.shields.io/badge/mcp%20clients-8-22c55e?style=for-the-badge" alt="clients"></a>
   <a href="https://www.npmjs.com/package/roblox-mcp-server"><img src="https://img.shields.io/npm/v/roblox-mcp-server?style=for-the-badge&label=npm&color=cb3837" alt="npm"></a>
   <a href="https://gitlab.com/DexCodeSX/roblox-executor-mcp/-/pipelines"><img src="https://gitlab.com/DexCodeSX/roblox-executor-mcp/badges/main/pipeline.svg" alt="ci"></a>
@@ -44,7 +44,15 @@ upstream by `notpoiu`. this fork rebuilds the decompile path end to end and adds
 
 ---
 
-## <a id="new_in_v3"></a>new in v3.8.1
+## <a id="new_in_v3"></a>new in v3.8.2
+
+### fix http poll double-encoding that killed every returning tool
+
+3.8.0 started batching commands as a json array on the http poll. but the poll queue holds already-encoded json strings, and the route json-stringified the whole array again, so the body went out as `["{...}"]`, an array containing a string instead of an array of objects. the connector decoded it, hit `command.type` on a string, got nil, and skipped every command. so over http transport: the command got delivered, never ran, never posted a result, and the tool timed out at 15s. fire-and-forget `execute` looked fine (it never waits), which masked it. fixed by joining the pre-encoded strings into the array directly instead of re-stringifying. server-side only, reload the connector to get the matching version.
+
+---
+
+## new in v3.8.1
 
 ### tool descriptions rewritten so the model actually uses them
 

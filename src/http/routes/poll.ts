@@ -19,12 +19,16 @@ export function GET(req: IncomingMessage, res: ServerResponse, url: URL): void {
 
   client.lastHttpPoll = Date.now();
 
+  // queue holds already-encoded json strings. wrap as an array WITHOUT re-stringifying
+  // or you get ["{...}"] (array of strings) and the connector skips every command
+  const shipBatch = (commands: string[]) => "[" + commands.join(",") + "]";
+
   // got commands waiting, ship the whole batch as an array
   if (client.pendingHttpCommands.length > 0) {
     const batch = client.pendingHttpCommands;
     client.pendingHttpCommands = [];
     res.writeHead(200, { "Content-Type": "application/json" });
-    res.end(JSON.stringify(batch));
+    res.end(shipBatch(batch));
     return;
   }
 
@@ -38,7 +42,7 @@ export function GET(req: IncomingMessage, res: ServerResponse, url: URL): void {
     if (client.pendingPollResolve === finish) client.pendingPollResolve = null;
     if (commands.length > 0) {
       res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify(commands));
+      res.end(shipBatch(commands));
     } else {
       res.writeHead(204);
       res.end();
