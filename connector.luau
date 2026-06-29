@@ -1903,16 +1903,18 @@ while true do
             end
             return { count = #out, results = out }
         end
-        if action == "stop" and data.id then
-            local s = spies[data.id]
+        -- spy id arrives as spyId now. data.id is the transport correlation id, dont touch it
+        local spyId = data.spyId
+        if action == "stop" and spyId then
+            local s = spies[spyId]
             if s and s.original then
                 pcall(restorefunction, s.fn)
             end
-            spies[data.id] = nil
-            return { status = "stopped", id = data.id }
+            spies[spyId] = nil
+            return { status = "stopped", id = spyId }
         end
-        if action == "logs" and data.id then
-            local s = spies[data.id]
+        if action == "logs" and spyId then
+            local s = spies[spyId]
             if not s then return { status = "not-found" } end
             return { count = #s.log, results = s.log }
         end

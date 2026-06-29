@@ -25,12 +25,20 @@ export default function register(server: McpServer): void {
                     .optional(),
             }),
         },
-        async ({ action, getter, id }) =>
-            sendAndWait({
+        async ({ action, getter, id }) => {
+            // NOTE: the param is sent as spyId, not id. the transport spreads data over
+            // { id: requestId, ...data } to set the correlation id, so a key literally named
+            // "id" here clobbers it (to undefined when omitted) and the response comes back
+            // uncorrelated -> server drops it -> 15s timeout. keep this named spyId.
+            const data: Record<string, unknown> = { action };
+            if (getter !== undefined) data.getter = getter;
+            if (id !== undefined) data.spyId = id;
+            return sendAndWait({
                 type: "hydroxide-spy-closure",
-                data: { action, getter, id },
+                data,
                 failureMessage: (r) =>
                     "Failed to spy closure. Response: " + JSON.stringify(r),
-            })
+            });
+        }
     );
 }

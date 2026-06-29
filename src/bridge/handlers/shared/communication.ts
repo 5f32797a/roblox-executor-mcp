@@ -120,9 +120,11 @@ export function SendArbitraryDataToClient(
   if (instanceRole === "secondary") {
     if (!relaySocket || relaySocket.readyState !== WebSocket.OPEN) return null;
     const requestId = id ?? crypto.randomUUID();
+    // spread data FIRST so a tool that happens to carry its own "id" key cant clobber the
+    // correlation id. that exact bug made spy-closure responses come back uncorrelated.
     const message = {
-      id: requestId,
       ...data,
+      id: requestId,
       type,
       ...(clientId ? { targetClientId: clientId } : {}),
     };
@@ -136,7 +138,7 @@ export function SendArbitraryDataToClient(
     if (!target) return "INVALID_CLIENT";
 
     const requestId = id ?? crypto.randomUUID();
-    const message = { id: requestId, ...data, type };
+    const message = { ...data, id: requestId, type };
     requestToClientId.set(requestId, target.clientId);
     SendToClient(target, JSON.stringify(message));
     return requestId;
@@ -147,7 +149,7 @@ export function SendArbitraryDataToClient(
   if (activeClients.length === 0) return null;
 
   const requestId = id ?? crypto.randomUUID();
-  const message = { id: requestId, ...data, type };
+  const message = { ...data, id: requestId, type };
 
   for (const target of activeClients) {
     requestToClientId.set(requestId, target.clientId);

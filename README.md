@@ -2,12 +2,12 @@
   <img src=".github/og.svg" alt="Roblox Executor MCP" width="900"/>
 </p>
 
-<h1 align="center">Roblox Executor MCP <sup><code>v3.8.2</code></sup></h1>
+<h1 align="center">Roblox Executor MCP <sup><code>v3.8.3</code></sup></h1>
 <p align="center"><i>DexCodeSX fork. heavily rebuilt decompile pipeline, in game UI, version aware connector, push events, hot reload, device aware throttling.</i></p>
 
 <p align="center">
   <a href="#install"><img src="https://img.shields.io/badge/install-1m-8264ff?style=for-the-badge" alt="install"></a>
-  <a href="#new_in_v3"><img src="https://img.shields.io/badge/what's%20new-v3.8.2-50c8ff?style=for-the-badge" alt="whats new"></a>
+  <a href="#new_in_v3"><img src="https://img.shields.io/badge/what's%20new-v3.8.3-50c8ff?style=for-the-badge" alt="whats new"></a>
   <a href="#clients"><img src="https://img.shields.io/badge/mcp%20clients-8-22c55e?style=for-the-badge" alt="clients"></a>
   <a href="https://www.npmjs.com/package/roblox-mcp-server"><img src="https://img.shields.io/npm/v/roblox-mcp-server?style=for-the-badge&label=npm&color=cb3837" alt="npm"></a>
   <a href="https://gitlab.com/DexCodeSX/roblox-executor-mcp/-/pipelines"><img src="https://gitlab.com/DexCodeSX/roblox-executor-mcp/badges/main/pipeline.svg" alt="ci"></a>
@@ -44,7 +44,15 @@ upstream by `notpoiu`. this fork rebuilds the decompile path end to end and adds
 
 ---
 
-## <a id="new_in_v3"></a>new in v3.8.2
+## <a id="new_in_v3"></a>new in v3.8.3
+
+### fix spy-closure clobbering the transport id, hardened so it cant happen again
+
+`hydroxide-spy-closure` always timed out. traced it live: the command went out with no correlation id, so when the client posted the result back the server saw `data.id == nil`, dropped it (`if (!data.id) return`), and the tool sat 15s. cause was a name collision, the tool sends `{ ...data, id, type }` and the dispatcher builds the message as `{ id: requestId, ...data, type }`, so the tool's own optional `id` param (the spy id, `undefined` for list/start) spread *over* the generated request id and wiped it. spy-closure was the only tool with a param literally named `id`. fixed two ways: the tool now sends the spy id as `spyId` (connector reads `data.spyId`), and the dispatcher spreads `data` first then sets `id`/`type` last, so no tool payload can ever clobber the correlation id or type again. connector bumped.
+
+---
+
+## new in v3.8.2
 
 ### fix http poll double-encoding that killed every returning tool
 
