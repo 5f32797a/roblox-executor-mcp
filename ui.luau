@@ -4,7 +4,7 @@
 -- settings drawer (websocket / decomp toggles), live event log, animated open/close.
 -- icons are rbxassetid (Lucide pack).
 
-local CONNECTOR_VERSION = "3.8.3"
+local CONNECTOR_VERSION = "3.8.4"
 local CONNECTOR_LOADER  = "https://gitlab.com/DexCodeSX/roblox-executor-mcp/-/raw/main/connector.luau"
 
 local TweenService = game:GetService("TweenService")
@@ -44,6 +44,9 @@ local IC = {
     gauge     = "rbxassetid://110273524101447", -- gauge
     sparkles  = "rbxassetid://138635884129147", -- sparkles
     activity  = "rbxassetid://94212016861936",  -- activity
+    gamepad   = "rbxassetid://92483947987410",  -- gamepad-2
+    ban       = "rbxassetid://90767043015246",  -- ban, the deliberate hard block (not generic err)
+    copy      = "rbxassetid://78979572434545",  -- copy
 }
 
 -- ====== storage ======
@@ -106,7 +109,7 @@ local function detectDevice()
     if UIS.TouchEnabled and not UIS.KeyboardEnabled then
         return "mobile", IC.phone
     elseif UIS.GamepadEnabled and not UIS.KeyboardEnabled then
-        return "console", IC.monitor
+        return "console", IC.gamepad -- was monitor, that reads as a pc display
     end
     return "desktop", IC.laptop
 end
@@ -114,12 +117,20 @@ end
 local execName = detectExecutor()
 local deviceKind, deviceIcon = detectDevice()
 
+-- respect the players accessibility setting. if they asked for less motion, kill the
+-- ambient loops (orb drift, status pulse) and leave everything static
+local reduceMotion = false
+pcall(function() reduceMotion = game:GetService("GuiService").ReducedMotionEnabled end)
+
 -- server side host info comes from /api/version. start unknown, fill in on probe.
 local serverHost = nil
 
 -- ====== net helpers ======
+-- request global isnt named the same everywhere. some have request, others use http_request/syn.request/etc
+local httpReq = request or http_request or (syn and syn.request) or (http and http.request) or (fluxus and fluxus.request)
 local function tryRequest(url, method, body, headers)
-    local ok, res = pcall(request, {
+    if not httpReq then return nil end
+    local ok, res = pcall(httpReq, {
         Url = url,
         Method = method or "GET",
         Headers = headers or {},
@@ -130,7 +141,12 @@ local function tryRequest(url, method, body, headers)
 end
 
 local function checkBridgeOnline(url)
-    local hosts = { "http://" .. url, "https://" .. url }
+    -- strip any pasted scheme/trailing slash or we build http://https://foo and both probes die
+    local host = url:gsub("^%s+", ""):gsub("%s+$", ""):gsub("^https?://", ""):gsub("/+$", "")
+    -- local / explicit-port bridges are usually http, cloudflare/ngrok tunnels are https.
+    -- order the likely one first so mobile tunnels dont eat a guaranteed-failed http round trip
+    local httpFirst = host:match("^localhost") or host:match("^%d+%.%d+%.%d+%.%d+") or host:match(":%d+$")
+    local hosts = httpFirst and { "http://" .. host, "https://" .. host } or { "https://" .. host, "http://" .. host }
     for _, h in hosts do
         local r = tryRequest(h, "GET")
         if r and (r.StatusCode == 200 or r.StatusCode == 426 or r.StatusCode == 101) then
@@ -237,12 +253,29 @@ orb2.Position = UDim2.new(0.7, 0, 0.7, 0)
 local WIDTH, HEIGHT = 420, 380
 local Main = Instance.new("Frame")
 Main.Name = "Main"
+Main.AnchorPoint = Vector2.new(0.5, 0.5)
 Main.Size = UDim2.fromOffset(WIDTH, HEIGHT)
-Main.Position = UDim2.new(0.5, -WIDTH/2, 0.5, -HEIGHT/2)
+Main.Position = UDim2.fromScale(0.5, 0.5)
 Main.BackgroundColor3 = C.bg
 Main.BorderSizePixel = 0
 Main.ClipsDescendants = true
 Main.Parent = ScreenGui
+
+-- shrink to fit small screens. anchored center so one scale keeps it put.
+-- leave a little breathing room (0.92) so it never kisses the screen edge
+local uiScale = Instance.new("UIScale")
+uiScale.Parent = Main
+local function fitScale()
+    local vp = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(WIDTH, HEIGHT)
+    local s = math.min(vp.X / WIDTH, vp.Y / HEIGHT) * 0.92
+    if s > 1 then s = 1 end
+    if s < 0.6 then s = 0.6 end
+    uiScale.Scale = s
+end
+fitScale()
+if workspace.CurrentCamera then
+    workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(fitScale)
+end
 
 Instance.new("UICorner", Main).CornerRadius = UDim.new(0, 18)
 
@@ -352,8 +385,8 @@ VPLabel.Parent = VersionPill
 local function makeIconButton(name, iconId, posX, accent)
     local b = Instance.new("TextButton")
     b.Name = name
-    b.Size = UDim2.fromOffset(30, 30)
-    b.Position = UDim2.new(1, posX, 0.5, -15)
+    b.Size = UDim2.fromOffset(36, 36) -- 30 was too small for thumbs
+    b.Position = UDim2.new(1, posX, 0.5, -18)
     b.BackgroundColor3 = C.cardAlt
     b.BackgroundTransparency = 0.35
     b.Text = ""
@@ -371,11 +404,20 @@ local function makeIconButton(name, iconId, posX, accent)
         TweenService:Create(b, TweenInfo.new(0.12), {BackgroundTransparency = 0.35}):Play()
         TweenService:Create(img, TweenInfo.new(0.12), {ImageColor3 = accent or C.textDim}):Play()
     end)
+    -- MouseEnter/Leave never fire on touch, so add Down/Up which do. down snappier than up
+    b.MouseButton1Down:Connect(function()
+        TweenService:Create(b, TweenInfo.new(0.07), {BackgroundTransparency = 0}):Play()
+        TweenService:Create(img, TweenInfo.new(0.07), {ImageColor3 = accent or C.text}):Play()
+    end)
+    b.MouseButton1Up:Connect(function()
+        TweenService:Create(b, TweenInfo.new(0.16), {BackgroundTransparency = 0.35}):Play()
+        TweenService:Create(img, TweenInfo.new(0.16), {ImageColor3 = accent or C.textDim}):Play()
+    end)
     return b, img
 end
 
-local SettingsBtn = makeIconButton("Settings", IC.settings, -84)
-local CloseBtn = makeIconButton("Close", IC.close, -50, Color3.fromRGB(255, 130, 130))
+local SettingsBtn = makeIconButton("Settings", IC.settings, -86)
+local CloseBtn = makeIconButton("Close", IC.close, -44, Color3.fromRGB(255, 130, 130))
 
 -- ====== content ======
 local Content = Instance.new("Frame")
@@ -448,8 +490,8 @@ TextInput.ZIndex = 5
 TextInput.Parent = InputBox
 
 local ClearBtn = Instance.new("TextButton")
-ClearBtn.Size = UDim2.fromOffset(28, 28)
-ClearBtn.Position = UDim2.new(1, -36, 0.5, -14)
+ClearBtn.Size = UDim2.fromOffset(34, 34) -- thumb size, was 28
+ClearBtn.Position = UDim2.new(1, -39, 0.5, -17)
 ClearBtn.BackgroundColor3 = C.cardAlt
 ClearBtn.BackgroundTransparency = 0.3
 ClearBtn.Text = ""
@@ -524,7 +566,7 @@ local function setStatus(state, msg)
     StatusText.Text = msg or state
 
     if pulseConn then pulseConn:Disconnect() pulseConn = nil end
-    if state == "online" then
+    if state == "online" and not reduceMotion then
         pulseConn = RunService.Heartbeat:Connect(function()
             if not DotGlow.Parent then pulseConn:Disconnect() return end
             local t = (tick() * 1.6) % 1
@@ -657,11 +699,19 @@ local function ripple(parent, x, y)
     task.delay(0.5, function() r:Destroy() end)
 end
 
+-- hover grow is the desktop affordance, keep it
 ConnectBtn.MouseEnter:Connect(function()
     TweenService:Create(ConnectBtn, TweenInfo.new(0.15), {Size = UDim2.new(1, 0, 0, 48), Position = UDim2.new(0, 0, 0, 229)}):Play()
 end)
 ConnectBtn.MouseLeave:Connect(function()
     TweenService:Create(ConnectBtn, TweenInfo.new(0.15), {Size = UDim2.new(1, 0, 0, 46), Position = UDim2.new(0, 0, 0, 230)}):Play()
+end)
+-- press squish so touch gets feedback too (hover never fires on a touchscreen)
+ConnectBtn.MouseButton1Down:Connect(function()
+    TweenService:Create(ConnectBtn, TweenInfo.new(0.08), {Size = UDim2.new(1, 0, 0, 43), Position = UDim2.new(0, 0, 0, 231)}):Play()
+end)
+ConnectBtn.MouseButton1Up:Connect(function()
+    TweenService:Create(ConnectBtn, TweenInfo.new(0.17, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {Size = UDim2.new(1, 0, 0, 46), Position = UDim2.new(0, 0, 0, 230)}):Play()
 end)
 
 -- ====== footer (auto detected, no hardcoded names) ======
@@ -760,23 +810,34 @@ local function makeToggle(parent, iconId, label, hint, key, y)
     knob.Parent = sw
     Instance.new("UICorner", knob).CornerRadius = UDim.new(1, 0)
 
-    sw.MouseButton1Click:Connect(function()
+    local function flip()
         settings[key] = not settings[key]
         saveSettings(settings)
         TweenService:Create(sw, TweenInfo.new(0.18), {BackgroundColor3 = settings[key] and C.accent or C.cardAlt}):Play()
         TweenService:Create(knob, TweenInfo.new(0.18, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {
             Position = settings[key] and UDim2.new(1, -19, 0.5, -8) or UDim2.new(0, 3, 0.5, -8)
         }):Play()
-    end)
+    end
+    sw.MouseButton1Click:Connect(flip)
+    -- whole 58px row tappable, way easier on thumbs than hitting just the 40px switch.
+    -- sits under sw via zindex so the switch still owns its own taps
+    local hit = Instance.new("TextButton")
+    hit.Size = UDim2.fromScale(1, 1)
+    hit.BackgroundTransparency = 1
+    hit.Text = ""
+    hit.AutoButtonColor = false
+    hit.ZIndex = 11
+    hit.Parent = row
+    hit.MouseButton1Click:Connect(flip)
 end
 
-makeToggle(PageSettings, IC.signal,   "Disable WebSocket",  "Use HTTP polling instead. Steadier on mobile.",        "disableWebSocket",      28)
+makeToggle(PageSettings, IC.signal,   "Disable WebSocket",  "Use HTTP polling instead. Steadier on flaky links.",   "disableWebSocket",      28)
 makeToggle(PageSettings, IC.gauge,    "Lazy decompile",     "Skip initial mapping, start on first grep call.",       "disableInitialDecomp",  94)
 makeToggle(PageSettings, IC.plugZap,  "Auto connect",       "Reconnect to the saved URL automatically on open.",     "autoConnect",          160)
 
 local DoneBtn = Instance.new("TextButton")
-DoneBtn.Size = UDim2.new(1, 0, 0, 38)
-DoneBtn.Position = UDim2.new(0, 0, 1, -52)
+DoneBtn.Size = UDim2.new(1, 0, 0, 44)
+DoneBtn.Position = UDim2.new(0, 0, 1, -56)
 DoneBtn.BackgroundColor3 = C.card
 DoneBtn.Text = ""
 DoneBtn.BorderSizePixel = 0
@@ -836,9 +897,16 @@ VBText.Parent = VersionBanner
 
 local bannerVisible = false
 local function showBanner(severity, html)
-    local color = (severity == "blocked") and C.err or C.warn
+    -- outdated is benign here so it gets info-blue, not alarm-orange. blocked is the only red one
+    local color, iconId = C.warn, IC.alert
+    if severity == "blocked" then
+        color, iconId = C.err, IC.ban
+    elseif severity == "outdated" then
+        color, iconId = C.accent2, IC.info
+    end
     VBText.Text = html
     VBText.TextColor3 = color
+    VBIcon.Image = iconId -- old code never set the image so blocked/outdated shared whatever was last
     VBIcon.ImageColor3 = color
     VersionBanner.BackgroundColor3 = color
     VBStroke.Color = color
@@ -862,18 +930,52 @@ local function paintVersionPill(status)
         VPIcon.Image = IC.ok
         VPLabel.Text = "v" .. CONNECTOR_VERSION
     elseif status == "outdated" then
-        VPLabel.TextColor3 = C.warn
-        VPIcon.ImageColor3 = C.warn
-        VersionStroke.Color = C.warn
+        VPLabel.TextColor3 = C.accent2
+        VPIcon.ImageColor3 = C.accent2
+        VersionStroke.Color = C.accent2
         VPIcon.Image = IC.chevronUp
         VPLabel.Text = "v" .. CONNECTOR_VERSION
     elseif status == "blocked" then
         VPLabel.TextColor3 = C.err
         VPIcon.ImageColor3 = C.err
         VersionStroke.Color = C.err
-        VPIcon.Image = IC.err
+        VPIcon.Image = IC.ban
         VPLabel.Text = "v" .. CONNECTOR_VERSION
     end
+end
+
+-- one spot that turns a /api/version body into pill+footer+banner+log.
+-- returns "current"|"outdated"|"blocked"|nil (probe failed). only blocked stops the boot.
+-- tryConnect and the autoconnect path both used to inline this and read v.server.version
+-- unguarded inside a task.spawn, so a 200 with a half payload silently killed the thread
+local function applyVersionInfo(v)
+    if not (v and v.compare) then
+        pushLog("version probe failed (server too old?)", C.warn)
+        return nil
+    end
+    local status = v.compare.status
+    paintVersionPill(status)
+    if v.server and v.server.platform then
+        serverHost = (type(v.server.platform) == "table" and v.server.platform.display) or tostring(v.server.platform)
+        updateFooter()
+    end
+    local latest = (v.connector and v.connector.latest) or "?"
+    local srvVer = (v.server and v.server.version) or "?"
+    if status == "current" then
+        pushLog("version current · " .. srvVer, C.ok)
+    elseif status == "blocked" then
+        local fix = (v.compare.fix and v.compare.fix ~= "") and v.compare.fix or "re-grab the launcher loadstring to continue"
+        showBanner("blocked", string.format('<b>Update required</b>  launcher v%s is too old for this bridge.\n<font color="rgb(200,200,220)">%s</font>', CONNECTOR_VERSION, fix))
+        pushLog("version blocked", C.err)
+        if not v.compare.fix or v.compare.fix == "" then
+            pushLog('update: loadstring(game:HttpGet("' .. CONNECTOR_LOADER .. '"))()', C.textMute)
+        end
+    else
+        -- outdated is fine, the bridge hands us its current connector at boot anyway
+        showBanner("outdated", string.format('<b>Heads up</b>  launcher is v%s, bridge ships v%s. it boots the bridge\'s current connector for you so you\'re good.\n<font color="rgb(170,170,200)">re-grab the launcher when you get a sec to hide this</font>', CONNECTOR_VERSION, latest))
+        pushLog("launcher behind bridge, booting fresh connector", C.accent2)
+    end
+    return status
 end
 
 -- ====== close ======
@@ -881,7 +983,6 @@ local function closeUI()
     if pulseConn then pulseConn:Disconnect() end
     TweenService:Create(Main, TweenInfo.new(0.28, Enum.EasingStyle.Back, Enum.EasingDirection.In), {
         Size = UDim2.fromOffset(WIDTH, 0),
-        Position = UDim2.new(0.5, -WIDTH/2, 0.5, 0),
     }):Play()
     TweenService:Create(Overlay, TweenInfo.new(0.3), {BackgroundTransparency = 1}):Play()
     task.delay(0.32, function() ScreenGui:Destroy() end)
@@ -892,7 +993,8 @@ CloseBtn.MouseButton1Click:Connect(closeUI)
 local connecting = false
 
 local function bootConnector(base)
-    pushLog("loading connector v" .. CONNECTOR_VERSION, C.ok)
+    -- dont print the launcher version here, it boots base/script.luau which is the bridge's current one
+    pushLog("loading current connector from bridge", C.ok)
     getgenv().BridgeURL = TextInput.Text
     getgenv().DisableWebSocket = settings.disableWebSocket
     getgenv().DisableInitialScriptDecompMapping = settings.disableInitialDecomp
@@ -911,7 +1013,14 @@ local function bootConnector(base)
     end
 
     if not source then
+        -- both fetches died, dont leave the button stuck green on Booting forever
         pushLog("failed to fetch connector", C.err)
+        setStatus("offline", "Connector fetch failed")
+        BtnLabel.Text = "Retry"
+        BtnIcon.Image = IC.refresh
+        TweenService:Create(ConnectBtn, TweenInfo.new(0.2), {BackgroundColor3 = C.accent}):Play()
+        BtnGrad.Color = ColorSequence.new({ColorSequenceKeypoint.new(0, C.accent2), ColorSequenceKeypoint.new(1, C.accent)})
+        connecting = false
         return
     end
 
@@ -933,13 +1042,13 @@ local function tryConnect()
     end
     saveURL(url)
 
-    -- mobile can't reach localhost. roblox app + termux/proot are in separate net namespaces.
-    -- catch it here so the user doesn't sit through a 30s timeout.
+    -- roblox app + termux/proot sit in separate net namespaces here so localhost wont route.
+    -- catch it before the user eats a 30s timeout. desktop loops back fine so dont block there.
     local stripped = url:gsub("^https?://", ""):gsub("/.*$", "")
     local looksLocal = stripped:match("^localhost") or stripped:match("^127%.0%.0%.1") or stripped:match("^0%.0%.0%.0") or stripped:match("^10%.") or stripped:match("^192%.168%.") or stripped:match("^172%.1[6-9]%.") or stripped:match("^172%.2%d%.") or stripped:match("^172%.3[01]%.")
     if deviceKind == "mobile" and looksLocal then
-        setStatus("offline", "Localhost not reachable from mobile")
-        pushLog("localhost won't work from roblox on mobile", C.err)
+        setStatus("offline", "Localhost won't route from here")
+        pushLog("this device can't reach localhost, the app is sandboxed off it", C.err)
         pushLog("use a tunnel: cloudflared tunnel --url http://localhost:16384", C.warn)
         BtnLabel.Text = "Need tunnel"
         BtnIcon.Image = IC.alert
@@ -964,36 +1073,15 @@ local function tryConnect()
         end
         pushLog("bridge alive · " .. base, C.ok)
 
-        local v = queryVersion(base)
-        if v and v.compare then
-            paintVersionPill(v.compare.status)
-            -- pull server reported host so footer can show it, no hardcoding
-            if v.server and v.server.platform then
-                serverHost = (type(v.server.platform) == "table" and v.server.platform.display) or tostring(v.server.platform)
-                updateFooter()
-            end
-            if v.compare.status == "current" then
-                pushLog("version current · " .. v.server.version, C.ok)
-            else
-                local label = v.compare.status == "blocked" and "BLOCKED" or "OUTDATED"
-                local html = string.format(
-                    '<b>%s</b>  your v%s · latest v%s\n<font color="rgb(200,200,220)">%s</font>',
-                    label, CONNECTOR_VERSION, v.connector.latest, v.compare.fix or ""
-                )
-                showBanner(v.compare.status, html)
-                pushLog("version " .. v.compare.status, v.compare.status == "blocked" and C.err or C.warn)
-                if v.compare.status == "blocked" then
-                    setStatus("blocked", "Update required")
-                    BtnLabel.Text = "Cannot boot"
-                    BtnIcon.Image = IC.err
-                    TweenService:Create(ConnectBtn, TweenInfo.new(0.2), {BackgroundColor3 = C.err}):Play()
-                    BtnGrad.Color = ColorSequence.new(C.err, Color3.fromRGB(160, 40, 60))
-                    connecting = false
-                    return
-                end
-            end
-        else
-            pushLog("version probe failed (server too old?)", C.warn)
+        local status = applyVersionInfo(queryVersion(base))
+        if status == "blocked" then
+            setStatus("blocked", "Update required")
+            BtnLabel.Text = "Cannot boot"
+            BtnIcon.Image = IC.ban
+            TweenService:Create(ConnectBtn, TweenInfo.new(0.2), {BackgroundColor3 = C.err}):Play()
+            BtnGrad.Color = ColorSequence.new(C.err, Color3.fromRGB(160, 40, 60))
+            connecting = false
+            return
         end
 
         setStatus("online", "Connected · " .. url)
@@ -1013,6 +1101,17 @@ ConnectBtn.MouseButton1Click:Connect(function()
     tryConnect()
 end)
 
+-- clear the scary failure labels (Need tunnel / Retry / Cannot boot) the moment they start fixing the url
+local function resetConnectBtn()
+    BtnLabel.Text = "Connect"
+    BtnIcon.Image = IC.plugZap
+    TweenService:Create(ConnectBtn, TweenInfo.new(0.15), {BackgroundColor3 = C.accent}):Play()
+    BtnGrad.Color = ColorSequence.new({ColorSequenceKeypoint.new(0, C.accent2), ColorSequenceKeypoint.new(1, C.accent)})
+end
+TextInput:GetPropertyChangedSignal("Text"):Connect(function()
+    if not connecting then resetConnectBtn() end
+end)
+
 -- ====== drag (mouse + touch) ======
 local dragging, dragStart, startPos
 Header.InputBegan:Connect(function(inp)
@@ -1025,7 +1124,11 @@ end)
 UserInputService.InputChanged:Connect(function(inp)
     if dragging and (inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType == Enum.UserInputType.Touch) then
         local d = inp.Position - dragStart
-        Main.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y)
+        -- offset is inside the UIScale so it renders scaled. divide the raw pixel move
+        -- by the scale or the window lags behind your finger on a shrunk screen
+        local s = uiScale.Scale
+        if s <= 0 then s = 1 end
+        Main.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X / s, startPos.Y.Scale, startPos.Y.Offset + d.Y / s)
     end
 end)
 UserInputService.InputEnded:Connect(function(inp)
@@ -1035,21 +1138,22 @@ UserInputService.InputEnded:Connect(function(inp)
 end)
 
 -- ====== orb drift ======
+-- skip the whole loop when reduced motion is on, orbs just sit where they were placed
 local orbConn
-orbConn = RunService.Heartbeat:Connect(function()
-    if not Overlay.Parent then orbConn:Disconnect() return end
-    local t = tick() * 0.15
-    orb1.Position = UDim2.new(0.3 + math.sin(t) * 0.15, 0, 0.2 + math.cos(t * 1.3) * 0.1, 0)
-    orb2.Position = UDim2.new(0.7 + math.cos(t * 0.8) * 0.12, 0, 0.7 + math.sin(t * 1.1) * 0.1, 0)
-end)
+if not reduceMotion then
+    orbConn = RunService.Heartbeat:Connect(function()
+        if not Overlay.Parent then orbConn:Disconnect() return end
+        local t = tick() * 0.15
+        orb1.Position = UDim2.new(0.3 + math.sin(t) * 0.15, 0, 0.2 + math.cos(t * 1.3) * 0.1, 0)
+        orb2.Position = UDim2.new(0.7 + math.cos(t * 0.8) * 0.12, 0, 0.7 + math.sin(t * 1.1) * 0.1, 0)
+    end)
+end
 
 -- ====== open ======
 Main.Size = UDim2.fromOffset(WIDTH, 0)
-Main.Position = UDim2.new(0.5, -WIDTH/2, 0.5, 0)
 TweenService:Create(Overlay, TweenInfo.new(0.4), {BackgroundTransparency = 0.4}):Play()
 TweenService:Create(Main, TweenInfo.new(0.5, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {
     Size = UDim2.fromOffset(WIDTH, HEIGHT),
-    Position = UDim2.new(0.5, -WIDTH/2, 0.5, -HEIGHT/2),
 }):Play()
 
 pushLog("ui ready · " .. execName .. " on " .. deviceKind, C.accent)
@@ -1065,23 +1169,9 @@ if saved and #saved > 4 then
         if alive then
             setStatus("online", "Online · " .. saved)
             pushLog("saved bridge alive", C.ok)
-            local v = queryVersion(base)
-            if v and v.compare then
-                paintVersionPill(v.compare.status)
-                if v.server and v.server.platform then
-                    serverHost = (type(v.server.platform) == "table" and v.server.platform.display) or tostring(v.server.platform)
-                    updateFooter()
-                end
-                if v.compare.status ~= "current" then
-                    local html = string.format(
-                        '<b>%s</b>  your v%s · latest v%s\n<font color="rgb(200,200,220)">%s</font>',
-                        v.compare.status == "blocked" and "BLOCKED" or "OUTDATED",
-                        CONNECTOR_VERSION, v.connector.latest, v.compare.fix or ""
-                    )
-                    showBanner(v.compare.status, html)
-                end
-            end
-            if settings.autoConnect then
+            local status = applyVersionInfo(queryVersion(base))
+            -- outdated still autoconnects, it self heals at boot. only blocked sits and waits
+            if status ~= "blocked" and settings.autoConnect then
                 task.wait(0.6)
                 pushLog("auto connecting", C.accent)
                 tryConnect()
