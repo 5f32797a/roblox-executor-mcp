@@ -77,7 +77,7 @@ These paths are tested with missing and throwing APIs, including the limitations
 ### 1. Clone the server
 
 ```bash
-git clone https://github.com/dissering/roblox-executor-mcp.git
+git clone https://github.com/5f32797a/roblox-executor-mcp.git
 cd roblox-executor-mcp
 ```
 
@@ -189,7 +189,7 @@ See [Advanced](docs/advanced.md#connector-options) for the full list and limits.
 ```lua
 local BridgeURL = "100.84.48.89:16384"
 
-local url = "https://raw.githubusercontent.com/dissering/roblox-executor-mcp/main/connector.luau"
+local url = "https://raw.githubusercontent.com/5f32797a/roblox-executor-mcp/main/connector.luau"
 local ok, source = pcall(function() return game:HttpGet(url) end)
 if not ok or type(source) ~= "string" then
     local send = request or http_request or (syn and syn.request) or (http and http.request)
