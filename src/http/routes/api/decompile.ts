@@ -1,17 +1,23 @@
 import type { IncomingMessage, ServerResponse } from "http";
-import { orchestrateDecompile } from "../../../decompile/orchestrator.js";
+import { orchestrateDecompile, type DecompileMode } from "../../../decompile/orchestrator.js";
 import { readJsonBody } from "../../body.js";
 
-interface DecompileBody {
-  bytecodeBase64?: string;
-  scriptPath?: string;
-  forceRefresh?: boolean;
+interface RawDecompileBody {
+  bytecodeBase64?: unknown;
+  scriptPath?: unknown;
+  forceRefresh?: unknown;
+  upgradeFallback?: unknown;
+  mode?: unknown;
+}
+
+function parseMode(raw: unknown): DecompileMode {
+  return raw === "bulk" ? "bulk" : "interactive";
 }
 
 export async function POST(req: IncomingMessage, res: ServerResponse): Promise<void> {
   try {
-    const body = await readJsonBody<DecompileBody>(req);
-    if (!body.bytecodeBase64 || typeof body.bytecodeBase64 !== "string") {
+    const body = await readJsonBody<RawDecompileBody>(req);
+    if (typeof body.bytecodeBase64 !== "string" || body.bytecodeBase64.length === 0) {
       res.writeHead(400, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ error: "Missing bytecodeBase64" }));
       return;
@@ -19,8 +25,10 @@ export async function POST(req: IncomingMessage, res: ServerResponse): Promise<v
 
     const result = await orchestrateDecompile({
       bytecodeBase64: body.bytecodeBase64,
-      scriptPath: body.scriptPath,
+      scriptPath: typeof body.scriptPath === "string" ? body.scriptPath : undefined,
       forceRefresh: body.forceRefresh === true,
+      upgradeFallback: body.upgradeFallback === true,
+      mode: parseMode(body.mode),
     });
 
     res.writeHead(200, { "Content-Type": "application/json" });

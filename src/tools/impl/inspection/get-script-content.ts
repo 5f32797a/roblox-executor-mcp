@@ -1,34 +1,12 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { sendAndWait } from "../../factory.js";
-import { isSecondaryRelay, relayToolToApi } from "../../factory.js";
-import { fetchScriptSearchIndex, type ScriptSearchDocument } from "./script-sources.js";
-
-function formatSourceRange(source: string, startLine?: number, endLine?: number): string {
-  if (startLine === undefined) return source;
-
-  const lines = source.split(/\r?\n/);
-  const totalLines = lines.length;
-  const start = Math.max(1, Math.min(Math.floor(startLine), totalLines));
-  const end =
-    endLine === undefined
-      ? totalLines
-      : Math.max(start, Math.min(Math.floor(endLine), totalLines));
-
-  return `-- Lines ${start}-${end} of ${totalLines}\n` + lines.slice(start - 1, end).join("\n");
-}
-
-function findStoredScript(
-  scripts: ScriptSearchDocument[],
-  scriptPath?: string,
-  debugId?: string
-): ScriptSearchDocument | undefined {
-  if (debugId !== undefined) {
-    return scripts.find((script) => script.debugId === debugId);
-  }
-
-  return scripts.find((script) => script.path === scriptPath);
-}
+import {
+  getActiveClientId,
+  resolveTargetClient,
+} from "../../../bridge/handlers/shared/registry.js";
+import { INVALID_CLIENT_ERROR, NO_CLIENT_ERROR } from "../../errors.js";
+import { isSecondaryRelay, relayToolToApi, tokensafe } from "../../factory.js";
+import { resolveScriptContent } from "./script-content-service.js";
 
 export default function register(server: McpServer): void {
   server.registerTool(
@@ -62,17 +40,27 @@ export default function register(server: McpServer): void {
             "Optional end line number (1-based, inclusive) to return only a range of lines. Defaults to end of script if startLine is set but endLine is omitted."
           )
           .optional(),
+        forceRefresh: z
+          .boolean()
+          .describe(
+            "Optional flag to force fresh decompilation via lua.expert v2, bypassing cached sources."
+          )
+          .optional(),
       }),
     },
-    async ({ scriptGetterSource, scriptPath, startLine, endLine }) => {
-      // Secondary mode: relay to primary which has the script source index.
+    async ({ scriptGetterSource, scriptPath, startLine, endLine, forceRefresh }) => {
       if (isSecondaryRelay()) {
-        return relayToolToApi("get-script-content", {
-          ...(scriptGetterSource !== undefined ? { scriptGetterSource } : {}),
-          ...(scriptPath !== undefined ? { scriptPath } : {}),
-          ...(startLine !== undefined ? { startLine } : {}),
-          ...(endLine !== undefined ? { endLine } : {}),
-        });
+        return relayToolToApi(
+          "get-script-content",
+          {
+            ...(scriptGetterSource !== undefined ? { scriptGetterSource } : {}),
+            ...(scriptPath !== undefined ? { scriptPath } : {}),
+            ...(startLine !== undefined ? { startLine } : {}),
+            ...(endLine !== undefined ? { endLine } : {}),
+            ...(forceRefresh === true ? { forceRefresh: true } : {}),
+          },
+          30_000
+        );
       }
 
       if (scriptGetterSource === undefined && scriptPath === undefined) {
@@ -81,7 +69,8 @@ export default function register(server: McpServer): void {
             { type: "text" as const, text: "Must provide either scriptGetterSource or scriptPath." },
           ],
         };
-      } else if (scriptGetterSource !== undefined && scriptPath !== undefined) {
+      }
+      if (scriptGetterSource !== undefined && scriptPath !== undefined) {
         return {
           content: [
             {
@@ -92,46 +81,39 @@ export default function register(server: McpServer): void {
         };
       }
 
-      const scriptProxyMatch = (scriptPath ?? scriptGetterSource ?? "").match(/^<ScriptProxy: (.+)>$/);
-
-      if (scriptPath !== undefined) {
-        const indexResult = fetchScriptSearchIndex({ allowIncomplete: true });
-        if (indexResult.ok) {
-          const storedScript = findStoredScript(
-            indexResult.index.scripts,
-            scriptPath,
-            scriptProxyMatch?.[1]
-          );
-
-          if (storedScript) {
-            return {
-              content: [
-                {
-                  type: "text" as const,
-                  text: formatSourceRange(storedScript.source, startLine, endLine),
-                },
-              ],
-            };
-          }
-        } else if (scriptProxyMatch) {
-          return indexResult.response;
-        }
+      const selectedClientId = getActiveClientId();
+      const target = resolveTargetClient(selectedClientId);
+      if (!target) {
+        return selectedClientId ? INVALID_CLIENT_ERROR : NO_CLIENT_ERROR;
       }
 
-      const data = scriptProxyMatch
-        ? { debugId: scriptProxyMatch[1], startLine, endLine }
-        : {
-            source:
-              scriptGetterSource === undefined ? `return ${scriptPath}` : scriptGetterSource,
-            startLine,
-            endLine,
-          };
-
-      return sendAndWait({
-        type: "get-script-content",
-        data,
-        failureMessage: () => "Failed to get script content.",
+      const outcome = await resolveScriptContent({
+        target: {
+          clientId: target.clientId,
+          placeId: target.placeId,
+          jobId: target.jobId,
+        },
+        scriptPath,
+        scriptGetterSource,
+        startLine,
+        endLine,
+        forceRefresh: forceRefresh === true,
       });
+
+      if (outcome.kind === "error") {
+        return {
+          content: [{ type: "text" as const, text: outcome.message }],
+        };
+      }
+
+      return {
+        content: [
+          {
+            type: "text" as const,
+            text: outcome.fromClient ? tokensafe(outcome.text) : outcome.text,
+          },
+        ],
+      };
     }
   );
 }

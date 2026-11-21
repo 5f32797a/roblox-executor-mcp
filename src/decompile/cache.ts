@@ -3,16 +3,20 @@ import path from "node:path";
 import crypto from "node:crypto";
 import os from "node:os";
 
-// persistent decompile cache. SHA384(bytecode) -> source on disk.
-// survives restarts, dedupes across clients/places/games.
+// Persistent SHA384(bytecode) -> decompiled source cache on disk.
+const ensuredDirs = new Set<string>();
 
-const cacheDir = path.join(os.homedir(), ".roblox-mcp", "decompile-cache");
-let initialized = false;
+export function getCacheDir(): string {
+  const override = process.env.ROBLOX_MCP_CACHE_DIR?.trim();
+  return override && override.length > 0
+    ? path.resolve(override)
+    : path.join(os.homedir(), ".roblox-mcp", "decompile-cache");
+}
 
-function ensureDir() {
-  if (initialized) return;
-  fs.mkdirSync(cacheDir, { recursive: true, mode: 0o700 });
-  initialized = true;
+function ensureDir(dir: string): void {
+  if (ensuredDirs.has(dir)) return;
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  ensuredDirs.add(dir);
 }
 
 export function hashBytecode(bytecode: Buffer | string): string {
@@ -20,66 +24,103 @@ export function hashBytecode(bytecode: Buffer | string): string {
   return crypto.createHash("sha384").update(buf).digest("hex");
 }
 
-interface CacheEntry {
+export interface CacheEntry {
   source: string;
   provider: string;
   decompiledAt: number;
   durationMs: number;
   scriptPath?: string;
   bytes: number;
+  isFallback?: boolean;
 }
 
-function entryPath(hash: string) {
-  return path.join(cacheDir, hash.slice(0, 2), `${hash}.json`);
+function entryPath(hash: string): string {
+  return path.join(getCacheDir(), hash.slice(0, 2), `${hash}.json`);
+}
+
+function isCacheEntry(value: unknown): value is CacheEntry {
+  if (!value || typeof value !== "object") return false;
+  const obj = value as Record<string, unknown>;
+  return (
+    typeof obj.source === "string" &&
+    typeof obj.provider === "string" &&
+    typeof obj.decompiledAt === "number" &&
+    typeof obj.durationMs === "number" &&
+    typeof obj.bytes === "number"
+  );
 }
 
 export function getCached(hash: string): CacheEntry | null {
-  ensureDir();
+  const dir = getCacheDir();
+  ensureDir(dir);
   const fp = entryPath(hash);
   try {
     const raw = fs.readFileSync(fp, "utf8");
-    return JSON.parse(raw) as CacheEntry;
+    const parsed: unknown = JSON.parse(raw);
+    return isCacheEntry(parsed) ? parsed : null;
   } catch {
     return null;
   }
 }
 
 export function putCached(hash: string, entry: CacheEntry): void {
-  ensureDir();
+  const dir = getCacheDir();
+  ensureDir(dir);
   const fp = entryPath(hash);
   try {
     fs.mkdirSync(path.dirname(fp), { recursive: true });
-    fs.writeFileSync(fp, JSON.stringify(entry), "utf8");
+    const tmp = `${fp}.${process.pid}.${Date.now()}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(entry), "utf8");
+    fs.renameSync(tmp, fp);
   } catch (e) {
-    // cache failures shouldn't break decompile
     console.warn("[decompile-cache] write failed:", (e as Error).message);
   }
 }
 
-// stats for the dashboard
 let hits = 0;
 let misses = 0;
+let fallbackSaves = 0;
+let fallbackUpgrades = 0;
 const providerWins = new Map<string, number>();
 
-export function recordHit() { hits++; }
-export function recordMiss() { misses++; }
-export function recordWin(provider: string) {
+export function recordHit(): void {
+  hits++;
+}
+
+export function recordMiss(): void {
+  misses++;
+}
+
+export function recordWin(provider: string): void {
   providerWins.set(provider, (providerWins.get(provider) ?? 0) + 1);
 }
 
+export function recordFallbackSave(provider: string): void {
+  fallbackSaves++;
+  providerWins.set(provider, (providerWins.get(provider) ?? 0) + 1);
+}
+
+export function recordFallbackUpgrade(): void {
+  fallbackUpgrades++;
+}
+
 export function getStats() {
+  const cacheDir = getCacheDir();
   let entryCount = 0;
   let totalBytes = 0;
   try {
-    ensureDir();
+    ensureDir(cacheDir);
     const dirs = fs.readdirSync(cacheDir);
     for (const d of dirs) {
       const sub = path.join(cacheDir, d);
       try {
         const files = fs.readdirSync(sub);
         for (const f of files) {
+          if (!f.endsWith(".json")) continue;
           entryCount++;
-          try { totalBytes += fs.statSync(path.join(sub, f)).size; } catch {}
+          try {
+            totalBytes += fs.statSync(path.join(sub, f)).size;
+          } catch {}
         }
       } catch {}
     }
@@ -89,6 +130,8 @@ export function getStats() {
     hits,
     misses,
     hitRate: hits + misses > 0 ? hits / (hits + misses) : 0,
+    fallbackSaves,
+    fallbackUpgrades,
     entryCount,
     totalBytes,
     providerWins: Object.fromEntries(providerWins),

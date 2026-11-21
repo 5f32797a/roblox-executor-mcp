@@ -11,6 +11,7 @@ import {
 import {
   getScriptSourceIndex,
 } from "../../../bridge/handlers/shared/script-source-store.js";
+import { resolveScriptContent } from "../../../tools/impl/inspection/script-content-service.js";
 import { loadSemanticSettings, validateSemanticSettings } from "../../../semantic/settings.js";
 import { semanticIndexCodebase, semanticSearchScripts } from "../../../semantic/vector-index.js";
 import {
@@ -225,51 +226,27 @@ export async function POST(req: IncomingMessage, res: ServerResponse): Promise<v
       const scriptGetterSource = params.scriptGetterSource as string | undefined;
       const startLine = params.startLine as number | undefined;
       const endLine = params.endLine as number | undefined;
+      const forceRefresh = params.forceRefresh === true;
 
       if (!scriptPath && !scriptGetterSource) return jsonErr(res, "Missing 'scriptPath' or 'scriptGetterSource'.");
 
-      const scriptProxyMatch = (scriptPath ?? scriptGetterSource ?? "").match(/^<ScriptProxy: (.+)>$/);
-
-      // Try server-side index first
-      if (scriptPath) {
-        const index = getScriptSourceIndex({
+      const outcome = await resolveScriptContent({
+        target: {
           clientId: target.clientId,
           placeId: target.placeId,
           jobId: target.jobId,
-        });
+        },
+        scriptPath,
+        scriptGetterSource,
+        startLine,
+        endLine,
+        forceRefresh,
+      });
 
-        const stored = index.scripts.find((s) =>
-          scriptProxyMatch ? s.debugId === scriptProxyMatch[1] : s.path === scriptPath
-        );
-
-        if (stored) {
-          let source = stored.source;
-          if (startLine !== undefined) {
-            const lines = source.split(/\r?\n/);
-            const total = lines.length;
-            const start = Math.max(1, Math.min(Math.floor(startLine), total));
-            const end = endLine === undefined ? total : Math.max(start, Math.min(Math.floor(endLine), total));
-            source = `-- Lines ${start}-${end} of ${total}\n` + lines.slice(start - 1, end).join("\n");
-          }
-          return jsonOk(res, { result: source });
-        }
+      if (outcome.kind === "error") {
+        return jsonOk(res, { result: `Error: ${outcome.message}` });
       }
-
-      // Fall back to dispatching to Roblox client
-      const data: Record<string, unknown> = scriptProxyMatch
-        ? { debugId: scriptProxyMatch[1], startLine, endLine }
-        : {
-            source: scriptGetterSource === undefined ? `return ${scriptPath}` : scriptGetterSource,
-            startLine,
-            endLine,
-          };
-
-      const callId = SendArbitraryDataToClient("get-script-content", data, undefined, target.clientId);
-      if (!callId) return jsonErr(res, "Failed to dispatch to client.");
-      if (callId === "INVALID_CLIENT") return jsonErr(res, "Invalid client.");
-      const response = await GetResponseOfIdFromClient(callId, 15000);
-      if (response.error) return jsonOk(res, { result: `Error: ${response.error}` });
-      return jsonOk(res, { result: response.output ?? "No output returned." });
+      return jsonOk(res, { result: outcome.text });
     }
 
     // ── Client-dispatched tools ───────────────────────────────────────────────

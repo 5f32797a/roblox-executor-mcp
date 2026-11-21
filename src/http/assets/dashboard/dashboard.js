@@ -297,16 +297,47 @@ function updateOverview() {
     const syncDone = sync.hasFinishedMapping === true;
     const ssv = $('scriptsSyncCount'); if (ssv) ssv.textContent = `${mapped}/${total}`;
     
-    // Update Sync Progress
+    // Update Sync Progress (Dual-Segmented Bar)
     const syncPerc = total > 0 ? Math.round((mapped / total) * 100) : 0;
+    const skipPerc = total > 0 ? Math.min(100 - syncPerc, Math.round((skipped / total) * 100)) : 0;
     const spv = $('scriptsSyncPerc'); if (spv) spv.textContent = `${syncPerc}%`;
     const spf = $('syncProgressFill'); if (spf) spf.style.width = `${syncPerc}%`;
+    const skpf = $('skipProgressFill'); if (skpf) skpf.style.width = `${skipPerc}%`;
+
+    const isComplete = total > 0 && (mapped + skipped) >= total && syncDone;
+    const isIncomplete = syncDone && total > 0 && (mapped + skipped) < total;
 
     const sss = $('scriptsSyncStatus');
     if (sss) {
-        sss.textContent = syncDone ? (skipped > 0 ? 'Synced (skips)' : 'Synced') : 'Syncing';
-        sss.className = 'scripts-sync-badge' + (syncDone ? ' scripts-sync-badge--synced' : '');
+        if (isComplete) {
+            sss.textContent = skipped > 0 ? `Synced (${skipped} skips)` : 'Synced';
+            sss.className = 'scripts-sync-badge scripts-sync-badge--synced';
+        } else if (isIncomplete) {
+            sss.textContent = `Incomplete (${syncPerc}%)`;
+            sss.className = 'scripts-sync-badge scripts-sync-badge--incomplete';
+        } else {
+            sss.textContent = total > 0 ? `Syncing (${syncPerc}%)` : 'Syncing';
+            sss.className = 'scripts-sync-badge';
+        }
     }
+
+    const resyncBtn = $('resyncScriptsBtn');
+    if (resyncBtn) {
+        resyncBtn.style.display = (isIncomplete || isComplete) ? 'inline-block' : 'none';
+    }
+
+    const skipLegend = $('scriptsSkipLegend');
+    if (skipLegend) {
+        if (skipped > 0) {
+            skipLegend.style.display = 'flex';
+            const skc = $('scriptsSkipCount'); if (skc) skc.textContent = `${skipped}`;
+            const skp = $('scriptsSkipPerc'); if (skp) skp.textContent = `${skipPerc}%`;
+        } else {
+            skipLegend.style.display = 'none';
+        }
+    }
+
+    renderSkipBreakdown(sync.skipBreakdown, sync.skippedList || [], skipped);
 
     const oss = $('overviewScriptsSynced');
     if (oss) oss.textContent = mapped;
@@ -1530,3 +1561,186 @@ setInterval(() => {
 updateStatus();
 setSidebarMode('home');
 showView('clients');
+
+
+/* ─── Skipped Scripts Inspector ─────────────────────────────────── */
+let currentSkippedList = [];
+let currentSkippedFilter = 'all';
+
+function renderSkipBreakdown(breakdown, list, totalSkipped) {
+    currentSkippedList = list || [];
+    const container = $('syncBreakdownBadges');
+    const viewBtn = $('viewSkippedBtn');
+    if (!container) return;
+
+    if (!breakdown || totalSkipped === 0) {
+        container.innerHTML = '';
+        if (viewBtn) viewBtn.style.display = 'none';
+        return;
+    }
+
+    const items = [];
+    if (breakdown.noBytecode > 0) {
+        items.push(`<div class="skip-badge" data-filter="no_bytecode">No Bytecode: <span class="skip-badge-count">${breakdown.noBytecode}</span></div>`);
+    }
+    if (breakdown.timeout > 0) {
+        items.push(`<div class="skip-badge" data-filter="timeout">Timeout: <span class="skip-badge-count">${breakdown.timeout}</span></div>`);
+    }
+    if (breakdown.decompileError > 0) {
+        items.push(`<div class="skip-badge" data-filter="decompile_error">Error: <span class="skip-badge-count">${breakdown.decompileError}</span></div>`);
+    }
+    if (breakdown.serverStub > 0) {
+        items.push(`<div class="skip-badge" data-filter="server_stub">Server Stub: <span class="skip-badge-count">${breakdown.serverStub}</span></div>`);
+    }
+
+    container.innerHTML = items.join('');
+    if (viewBtn) {
+        viewBtn.style.display = totalSkipped > 0 ? 'inline-block' : 'none';
+    }
+
+    container.querySelectorAll('.skip-badge').forEach(b => {
+        b.addEventListener('click', () => {
+            openSkippedModal(b.dataset.filter);
+        });
+    });
+}
+
+function openSkippedModal(filter = 'all') {
+    currentSkippedFilter = filter;
+    const modal = $('skippedScriptsModal');
+    if (!modal) return;
+
+    let noBytecodeCount = 0;
+    let timeoutCount = 0;
+    let errorCount = 0;
+    let serverCount = 0;
+    currentSkippedList.forEach(item => {
+        if (item.reason === 'no_bytecode') noBytecodeCount++;
+        else if (item.reason === 'timeout') timeoutCount++;
+        else if (item.reason === 'server_stub') serverCount++;
+        else errorCount++;
+    });
+
+    const elAll = $('pillCountAll'); if (elAll) elAll.textContent = currentSkippedList.length;
+    const elBc = $('pillCountBytecode'); if (elBc) elBc.textContent = noBytecodeCount;
+    const elTo = $('pillCountTimeout'); if (elTo) elTo.textContent = timeoutCount;
+    const elErr = $('pillCountError'); if (elErr) elErr.textContent = errorCount;
+    const elSrv = $('pillCountServer'); if (elSrv) elSrv.textContent = serverCount;
+
+    document.querySelectorAll('#skippedFilterPills .modal-pill').forEach(p => {
+        p.classList.toggle('active', p.dataset.filter === filter);
+    });
+
+    const searchInput = $('skippedSearchInput');
+    if (searchInput) searchInput.value = '';
+    renderSkippedTable();
+    modal.classList.add('open');
+}
+
+function closeSkippedModal() {
+    const modal = $('skippedScriptsModal');
+    if (modal) modal.classList.remove('open');
+}
+
+function renderSkippedTable() {
+    const tbody = $('skippedTableBody');
+    const empty = $('skippedEmptyState');
+    if (!tbody) return;
+
+    const query = ($('skippedSearchInput')?.value || '').toLowerCase().trim();
+    const filtered = currentSkippedList.filter(item => {
+        if (currentSkippedFilter !== 'all' && item.reason !== currentSkippedFilter) return false;
+        if (query && !item.path.toLowerCase().includes(query) && !item.className.toLowerCase().includes(query)) return false;
+        return true;
+    });
+
+    if (filtered.length === 0) {
+        tbody.innerHTML = '';
+        if (empty) empty.style.display = 'block';
+        return;
+    }
+
+    if (empty) empty.style.display = 'none';
+    const reasonLabels = {
+        no_bytecode: 'No Bytecode',
+        timeout: 'Timeout',
+        decompile_error: 'Error',
+        server_stub: 'Server Stub',
+    };
+
+    tbody.innerHTML = filtered.map(item => {
+        const label = reasonLabels[item.reason] || item.reason;
+        const tagClass = `reason-tag--${item.reason}`;
+        return `<tr>
+            <td title="${escapeHtml(item.path)}">${escapeHtml(item.path)}</td>
+            <td><code>${escapeHtml(item.className)}</code></td>
+            <td><span class="reason-tag ${tagClass}">${label}</span></td>
+        </tr>`;
+    }).join('');
+}
+
+// Wire up events
+document.addEventListener('DOMContentLoaded', () => {
+    $('closeSkippedModalBtn')?.addEventListener('click', closeSkippedModal);
+    $('skippedModalCloseBtn')?.addEventListener('click', closeSkippedModal);
+    $('viewSkippedBtn')?.addEventListener('click', () => openSkippedModal('all'));
+    $('scriptsSkipLegend')?.addEventListener('click', () => openSkippedModal('all'));
+
+    $('resyncScriptsBtn')?.addEventListener('click', async () => {
+        if (!selectedClientId) return;
+        const btn = $('resyncScriptsBtn');
+        if (btn) {
+            btn.disabled = true;
+            btn.textContent = 'Re-syncing...';
+        }
+        try {
+            const resp = await fetch('/api/scripts/resync', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ clientId: selectedClientId }),
+            });
+            const data = await resp.json();
+            if (data.ok) {
+                showToast('Re-sync started', 'success');
+                const sss = $('scriptsSyncStatus');
+                if (sss) {
+                    sss.textContent = 'Syncing...';
+                    sss.className = 'scripts-sync-badge';
+                }
+            } else {
+                showToast(data.error || 'Failed to trigger re-sync', 'error');
+            }
+        } catch {
+            showToast('Network error triggering re-sync', 'error');
+        } finally {
+            if (btn) {
+                btn.disabled = false;
+                btn.textContent = 'Re-sync';
+            }
+        }
+    });
+
+    $('skippedSearchInput')?.addEventListener('input', renderSkippedTable);
+
+    document.querySelectorAll('#skippedFilterPills .modal-pill').forEach(p => {
+        p.addEventListener('click', () => {
+            currentSkippedFilter = p.dataset.filter;
+            document.querySelectorAll('#skippedFilterPills .modal-pill').forEach(pill => {
+                pill.classList.toggle('active', pill === p);
+            });
+            renderSkippedTable();
+        });
+    });
+
+    $('skippedScriptsModal')?.addEventListener('click', (e) => {
+        if (e.target === $('skippedScriptsModal')) {
+            closeSkippedModal();
+        }
+    });
+
+    document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && $('skippedScriptsModal')?.classList.contains('open')) {
+            closeSkippedModal();
+        }
+    });
+});

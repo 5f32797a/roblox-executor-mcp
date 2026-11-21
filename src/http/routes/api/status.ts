@@ -7,7 +7,6 @@ import { getSemanticIndexStats } from "../../../semantic/vector-index.js";
 
 import { serverStartTime } from "../../../config.js";
 
-
 export async function GET(_req: IncomingMessage, res: ServerResponse): Promise<void> {
   const active = getActiveClients();
   const settings = await loadSemanticSettings();
@@ -17,7 +16,6 @@ export async function GET(_req: IncomingMessage, res: ServerResponse): Promise<v
   res.end(
     JSON.stringify({
       startedAt: serverStartTime,
-
       connected: active.length > 0,
       clientCount: active.length,
       role: "Primary",
@@ -46,6 +44,8 @@ export async function GET(_req: IncomingMessage, res: ServerResponse): Promise<v
             processedSources: scriptIndex.processedSources,
             skippedSources: scriptIndex.skippedSources,
             sourcesToMap: scriptIndex.sourcesToMap,
+            skipBreakdown: scriptIndex.skipBreakdown,
+            skippedList: scriptIndex.skippedList,
           },
           semanticIndex,
         };

@@ -1,3 +1,21 @@
+--// Singleton Guard & Teardown \\--
+if getgenv().__ROBLOX_MCP_SESSION then
+    pcall(function()
+        local prevSession = getgenv().__ROBLOX_MCP_SESSION
+        prevSession.running = false
+        if typeof(prevSession.cleanup) == "function" then
+            prevSession.cleanup()
+        end
+    end)
+    task.wait(0.2)
+end
+
+local CurrentSession = {
+    running = true,
+    cleanup = nil,
+}
+getgenv().__ROBLOX_MCP_SESSION = CurrentSession
+
 --// Wait for game to load \\--
 if not game:IsLoaded() then
     game.Loaded:Wait()
@@ -28,84 +46,139 @@ function base64_encode(data)
     end)..({ '', '==', '=' })[#data%3+1])
 end
 
---// Functions \\--
-local function CreateDecompileFunction(id, options)
-    local Endpoint = options.Endpoint
-    local EncodingCallback = options.EncodeBytecode or function(x) return x end
-    local FailedRequestCallback = options.FailedRequestCallback or function(httpResult) return `-- Failed to decompile, error:\n\n--[[\n{httpResult}\n--]]` end
-
-    return function(scriptPath: Script | ModuleScript | LocalScript): string
-        local okBytecode: boolean, bytecode: string = pcall(getscriptbytecode, scriptPath)
-
-        if not okBytecode then
-            return `-- Failed to get script bytecode, error:\n\n--[[\n{bytecode}\n--]]`
+local function EncodeBase64(data: string): string
+    if typeof(crypt) == "table" and typeof(crypt.base64encode) == "function" then
+        local ok, encoded = pcall(crypt.base64encode, data)
+        if ok and type(encoded) == "string" then
+            return encoded
         end
-
-        local okRequest: boolean, httpResult = pcall(request, {
-            Url = Endpoint,
-            Method = "POST",
-            Body = EncodingCallback(bytecode),
-            Headers = {
-                ["Content-Type"] = "text/plain"
-            },
-        })
-
-        if not okRequest then
-            return FailedRequestCallback(httpResult, scriptPath)
-        end
-
-        if httpResult.StatusCode ~= 200 then
-            return FailedRequestCallback(httpResult, scriptPath)
-        end
-
-        return `-- Decompiled with {id}\n{string.gsub(httpResult.Body, string.char(0x00CD), " ")}`
     end
+    return base64_encode(data)
 end
 
-local LuaEncode = loadstring(game:HttpGet("https://raw.githubusercontent.com/chadhyatt/LuaEncode/refs/heads/master/src/LuaEncode.lua"))()
+local HttpService = cloneref(game:GetService("HttpService"))
+local LuaEncode
+pcall(function()
+    LuaEncode = loadstring(game:HttpGet("https://raw.githubusercontent.com/chadhyatt/LuaEncode/refs/heads/master/src/LuaEncode.lua"))()
+end)
 local cloneref = cloneref or function(x) return x end
 
--- Capture Delta's native decompile (last-resort fallback) before we shadow the global.
+-- Capture executor native decompile before shadowing so it remains available as a fallback.
 local NativeDecompile = decompile
 
--- All decompile logic now lives server-side at /api/decompile.
--- Server handles: SHA384 cache (instant on dupes), GitHub mirror redirect for CoreScripts,
--- parallel race of lua.expert + medal + konstant. We just ship bytecode up.
-local function ServerSideDecompile(scriptPath: Script | ModuleScript | LocalScript): string
+local function GetNativeProviderName(): string
+    if typeof(identifyexecutor) == "function" then
+        local ok, name = pcall(identifyexecutor)
+        if ok and type(name) == "string" and #name > 0 then
+            return string.lower(name) .. "-native"
+        end
+    end
+    return "executor-native"
+end
+
+local function StoreFallbackCache(bytecodeBase64: string, source: string, providerName: string, scriptPath: string?, durationMs: number): string?
+    local okReq, res = pcall(request, {
+        Url = "http://" .. BridgeURL .. "/api/decompile/fallback",
+        Method = "POST",
+        Headers = { ["Content-Type"] = "application/json" },
+        Body = HttpService:JSONEncode({
+            bytecodeBase64 = bytecodeBase64,
+            source = source,
+            provider = providerName,
+            scriptPath = scriptPath,
+            durationMs = durationMs,
+        }),
+    })
+    if okReq and res and res.StatusCode == 200 and type(res.Body) == "string" then
+        local okJson, parsed = pcall(function()
+            return HttpService:JSONDecode(res.Body)
+        end)
+        if okJson and type(parsed) == "table" and type(parsed.hash) == "string" then
+            return parsed.hash
+        end
+    end
+    return nil
+end
+
+local function ServerSideDecompileDetailed(scriptPath: Script | ModuleScript | LocalScript, opts: { mode: string?, upgradeFallback: boolean?, forceRefresh: boolean? }?)
     local okBytecode, bytecode = pcall(getscriptbytecode, scriptPath)
-    if not okBytecode then
-        return `-- Failed to get script bytecode, error:\n\n--[[\n{bytecode}\n--]]`
+    if not okBytecode or type(bytecode) ~= "string" or #bytecode == 0 then
+        return `-- Failed to get script bytecode, error:\n\n--[[\n{tostring(bytecode)}\n--]]`, {
+            ok = false,
+            reason = "no_bytecode",
+            isFallback = false,
+        }
     end
 
     local okPath, fullPath = pcall(function() return scriptPath:GetFullName() end)
+    local resolvedPath = okPath and fullPath or nil
+    local bytecodeBase64 = EncodeBase64(bytecode)
+    local serverHash = nil
+
     local okRequest, httpResult = pcall(request, {
         Url = "http://" .. BridgeURL .. "/api/decompile",
         Method = "POST",
         Headers = { ["Content-Type"] = "application/json" },
-        Body = game:GetService("HttpService"):JSONEncode({
-            bytecodeBase64 = base64_encode(bytecode),
-            scriptPath = okPath and fullPath or nil,
+        Body = HttpService:JSONEncode({
+            bytecodeBase64 = bytecodeBase64,
+            scriptPath = resolvedPath,
+            mode = (opts and opts.mode) or "interactive",
+            upgradeFallback = opts ~= nil and opts.upgradeFallback == true,
+            forceRefresh = opts ~= nil and opts.forceRefresh == true,
         }),
     })
 
-    if okRequest and httpResult.StatusCode == 200 then
+    if okRequest and httpResult and httpResult.StatusCode == 200 then
         local okJson, payload = pcall(function()
-            return game:GetService("HttpService"):JSONDecode(httpResult.Body)
+            return HttpService:JSONDecode(httpResult.Body)
         end)
-        if okJson and payload and payload.source and payload.provider ~= "none" then
-            return `-- Provider: {payload.provider} | {payload.durationMs}ms | hash:{string.sub(payload.hash, 1, 12)}\n{payload.source}`
+        if okJson and type(payload) == "table" then
+            serverHash = type(payload.hash) == "string" and payload.hash or nil
+            if type(payload.source) == "string" and #payload.source > 0 and payload.provider ~= "none" then
+                local hashLabel = serverHash and string.sub(serverHash, 1, 12) or "unknown"
+                local isFallback = payload.isFallback == true
+                local providerLabel = isFallback and `{payload.provider} (fallback)` or tostring(payload.provider)
+                local formatted = `-- Provider: {providerLabel} | {payload.durationMs or 0}ms | hash:{hashLabel}\n{payload.source}`
+                return formatted, {
+                    ok = true,
+                    provider = tostring(payload.provider),
+                    isFallback = isFallback,
+                    hash = serverHash,
+                }
+            end
         end
     end
 
-    -- Last resort: native Delta decompile (captured before we shadowed the global)
     if typeof(NativeDecompile) == "function" then
+        local t0 = os.clock()
         local okDecomp, native = pcall(NativeDecompile, scriptPath)
-        if okDecomp and type(native) == "string" then
-            return `-- Decompiled with Delta native (server pipeline failed)\n{native}`
+        local nativeMs = math.floor((os.clock() - t0) * 1000)
+        if okDecomp and type(native) == "string" and #native >= 10
+            and not string.find(native, "^%-%- Failed")
+            and not string.find(native, "^%-%- Unable")
+        then
+            local nativeProvider = GetNativeProviderName()
+            local savedHash = StoreFallbackCache(bytecodeBase64, native, nativeProvider, resolvedPath, nativeMs) or serverHash or "local"
+            local formatted = `-- Provider: {nativeProvider} (fallback) | {nativeMs}ms | hash:{string.sub(savedHash, 1, 12)}\n{native}`
+            return formatted, {
+                ok = true,
+                provider = nativeProvider,
+                isFallback = true,
+                hash = savedHash,
+            }
         end
     end
 
-    return `-- All decompile paths failed for {okPath and fullPath or "unknown"}`
+    return `-- All decompile paths failed for {resolvedPath or "unknown"}`, {
+        ok = false,
+        reason = "decompile_error",
+        isFallback = false,
+    }
+end
+
+local function ServerSideDecompile(scriptPath: Script | ModuleScript | LocalScript): string
+    local src = ServerSideDecompileDetailed(scriptPath)
+    return src
 end
 
 local decompile = ServerSideDecompile
@@ -146,9 +219,9 @@ local DeviceProfile = (function()
     end
 
     local profiles = {
-        mobile  = { uploadBatch = 3, uploadInterval = 1.2, scanChunk = 80,  scanSleep = 0.06, spyMaxLogged = 40, decompTimeout = 18 },
-        console = { uploadBatch = 4, uploadInterval = 1.0, scanChunk = 120, scanSleep = 0.04, spyMaxLogged = 60, decompTimeout = 15 },
-        desktop = { uploadBatch = 8, uploadInterval = 0.5, scanChunk = 250, scanSleep = 0.01, spyMaxLogged = 120, decompTimeout = 12 },
+        mobile  = { uploadBatch = 3, uploadInterval = 1.2, scanChunk = 80,  scanSleep = 0.06, spyMaxLogged = 40, decompTimeout = 28 },
+        console = { uploadBatch = 4, uploadInterval = 1.0, scanChunk = 120, scanSleep = 0.04, spyMaxLogged = 60, decompTimeout = 26 },
+        desktop = { uploadBatch = 16, uploadInterval = 0.25, scanChunk = 200, scanSleep = 0.01, spyMaxLogged = 120, decompTimeout = 24 },
     }
     local p = profiles[kind]
     p.kind = kind
@@ -265,7 +338,13 @@ local BaseBridge = {}; do
         local function encodeTight(v)
             if typeof(v) == "string" then return v end
             if typeof(v) ~= "table" then return tostring(v) end
-            return LuaEncode(v, { Prettify = false })
+            if typeof(LuaEncode) == 'function' then
+                local ok, res = pcall(LuaEncode, v, { Prettify = false })
+                if ok and res then return res end
+            end
+            local ok, json = pcall(function() return HttpService:JSONEncode(v) end)
+            if ok and json then return json end
+            return tostring(v)
         end
 
         local out
@@ -373,8 +452,8 @@ local WebSocketBridge = setmetatable({}, {__index = BaseBridge}); do
         self.AliveThread = task.spawn(function()
             local consecutiveFailures = 0
             while task.wait(1) do
-                if not self.Connected then
-                    continue
+                if not self.Connected or not CurrentSession.running then
+                    break
                 end
 
                 if self:IsAlive() then
@@ -400,6 +479,17 @@ local WebSocketBridge = setmetatable({}, {__index = BaseBridge}); do
         self.WebSocket.OnMessage:Connect(function(message)
             local data = HttpService:JSONDecode(message)
 
+            --// Handle displacement (newer connection from same client) \\--
+            if data.type == "displaced" then
+                self.Displaced = true
+                self.Connected = false
+                CurrentSession.running = false
+                pcall(function()
+                    self.WebSocket:Close()
+                end)
+                return
+            end
+
             --// Handle registration response \\--
             if data.type == "registered" then
                 self.ClientId = data.clientId
@@ -421,7 +511,7 @@ local WebSocketBridge = setmetatable({}, {__index = BaseBridge}); do
     end
     
     function WebSocketBridge:WaitForDisconnect()
-        while self.Connected do
+        while self.Connected and CurrentSession.running do
             task.wait(0.1)
         end
     end
@@ -472,7 +562,7 @@ local HTTPBridge = setmetatable({}, {__index = BaseBridge}); do
         self.PollThread = task.spawn(function()
             local consecutiveFailures = 0
             
-            while self.Connected do
+            while self.Connected and CurrentSession.running do
                 local gotCommands = false
                 local success, _ = pcall(function()
                     local pollUrl = "http://" .. BridgeURL .. "/poll"
@@ -547,7 +637,7 @@ local HTTPBridge = setmetatable({}, {__index = BaseBridge}); do
     end
     
     function HTTPBridge:WaitForDisconnect()
-        while self.Connected do
+        while self.Connected and CurrentSession.running do
             task.wait(0.1)
         end
     end
@@ -643,7 +733,10 @@ do
 
                         task.defer(function()
                             if self.IsDestroyed then return end
-                            self.MainCallback(table.unpack(taskData, 1, taskData.n))
+                            local ok, err = pcall(self.MainCallback, table.unpack(taskData, 1, taskData.n))
+                            if not ok then
+                                warn("[roblox-executor-mcp] Ratelimiter worker error: " .. tostring(err))
+                            end
                         end)
                     end
                 end
@@ -690,6 +783,7 @@ local ScriptInstanceMap = setmetatable({}, { __mode = "v" })
 local SourcesToMap, SourcesProcessed, MappedSources = 0, 0, 0
 local HasStartedMapping = false
 local ScriptMappingFinished = false
+local UpgradeFallbacksOnMapping = false
 local ScriptSourceUploadClientId = nil
 local MappedSourceLimiter
 local ScriptDescendantAddedConnection = nil
@@ -703,6 +797,13 @@ local BytecodeTimeoutSeconds = 3
 local DecompileTimeoutSeconds = DeviceProfile.decompTimeout
 local MarkScriptProcessed
 local ActiveBridge = nil
+local SkipStats = {
+    noBytecode = 0,
+    timeout = 0,
+    decompileError = 0,
+    serverStub = 0,
+}
+local SkippedScriptsList = {}
 
 local function IsScriptMappingTransportReady(clientId)
     return (
@@ -730,6 +831,8 @@ local function UploadScriptSourceBatch(clientId, scripts, hasFinishedMapping)
             sourcesToMap = SourcesToMap,
             processedSources = SourcesProcessed,
             skippedSources = math.max(0, SourcesProcessed - MappedSources),
+            skipBreakdown = SkipStats,
+            skippedList = SkippedScriptsList,
         })
     })
 
@@ -749,36 +852,43 @@ local function StartUploadQueue()
 
     UploadQueueThread = task.spawn(function()
         while true do
-            if #UploadQueue == 0 or not IsScriptMappingTransportReady(ScriptSourceUploadClientId) then
-                task.wait(UploadFlushInterval)
-                continue
-            end
-
-            local batch = {}
-            local debugIds = {}
-            while #UploadQueue > 0 and #batch < UploadBatchMax do
-                local item = table.remove(UploadQueue, 1)
-                table.insert(batch, item)
-                table.insert(debugIds, item.debugId)
-                UploadQueueDebugIds[item.debugId] = nil
-            end
-
-            local uploaded = UploadScriptSourceBatch(ScriptSourceUploadClientId, batch, false)
-            if uploaded then
-                for _, debugId in debugIds do
-                    MarkScriptProcessed(debugId, true)
+            local ok, err = pcall(function()
+                if #UploadQueue == 0 or not IsScriptMappingTransportReady(ScriptSourceUploadClientId) then
+                    task.wait(UploadFlushInterval)
+                    return
                 end
-            else
-                for idx = #batch, 1, -1 do
-                    local item = batch[idx]
-                    item.attempts = (item.attempts or 0) + 1
-                    if item.attempts >= UploadMaxAttempts then
-                        MarkScriptProcessed(item.debugId, false)
-                    else
-                        UploadQueueDebugIds[item.debugId] = item.debugId
-                        table.insert(UploadQueue, 1, item)
+
+                local batch = {}
+                local debugIds = {}
+                while #UploadQueue > 0 and #batch < UploadBatchMax do
+                    local item = table.remove(UploadQueue, 1)
+                    table.insert(batch, item)
+                    table.insert(debugIds, item.debugId)
+                    UploadQueueDebugIds[item.debugId] = nil
+                end
+
+                local uploaded = UploadScriptSourceBatch(ScriptSourceUploadClientId, batch, false)
+                if uploaded then
+                    for _, debugId in debugIds do
+                        MarkScriptProcessed(debugId, true)
                     end
+                else
+                    for idx = #batch, 1, -1 do
+                        local item = batch[idx]
+                        item.attempts = (item.attempts or 0) + 1
+                        if item.attempts >= UploadMaxAttempts then
+                            MarkScriptProcessed(item.debugId, false, "decompile_error", nil, "Failed to upload after max attempts")
+                        else
+                            UploadQueueDebugIds[item.debugId] = item.debugId
+                            table.insert(UploadQueue, 1, item)
+                        end
+                    end
+                    task.wait(1)
                 end
+            end)
+
+            if not ok then
+                warn("[roblox-executor-mcp] UploadQueue loop error: " .. tostring(err))
                 task.wait(1)
             end
 
@@ -814,32 +924,49 @@ local function RunWithTimeout(timeoutSeconds, callback)
     return true, result
 end
 
-local function DecompileScriptSource(script)
+local function DecompileScriptSource(script, opts)
     local success, bytecode = RunWithTimeout(BytecodeTimeoutSeconds, function()
         return getscriptbytecode(script)
     end)
-    if not success then return nil, bytecode end
+    if not success or not bytecode or #bytecode == 0 then
+        return nil, "no_bytecode", tostring(bytecode or "Empty bytecode"), nil
+    end
 
-    for attempt = 1, 3 do
-        local success, decompOutput = RunWithTimeout(DecompileTimeoutSeconds, function()
-            return decompile(script)
+    for attempt = 1, 2 do
+        local okRun, packed = RunWithTimeout(DecompileTimeoutSeconds, function()
+            local src, meta = ServerSideDecompileDetailed(script, opts)
+            return { source = src, meta = meta }
         end)
-        if not success then
-            if type(decompOutput) == "string" and string.find(decompOutput, "Timed out", 1, true) then
-                return nil, decompOutput
+        if not okRun then
+            if type(packed) == "string" and string.find(packed, "Timed out", 1, true) then
+                return nil, "timeout", packed, nil
             end
 
-            task.wait(0.5)
+            task.wait(0.3)
             continue
         end
 
-        return decompOutput
+        local decompOutput = type(packed) == "table" and packed.source or packed
+        local meta = type(packed) == "table" and packed.meta or nil
+
+        if type(decompOutput) == "string" then
+            if string.find(decompOutput, "-- All decompile paths failed", 1, true) then
+                return nil, "decompile_error", "All decompile paths failed", meta
+            end
+            if string.find(decompOutput, "-- Failed to get script bytecode", 1, true) then
+                return nil, "no_bytecode", "Failed to get script bytecode", meta
+            end
+            if meta and meta.ok == false then
+                return nil, meta.reason or "decompile_error", decompOutput, meta
+            end
+            return decompOutput, nil, nil, meta
+        end
     end
 
-    return nil, "Failed to decompile script after 3 attempts."
+    return nil, "decompile_error", "Failed to decompile script after retries.", nil
 end
 
-MarkScriptProcessed = function(debugId, uploaded)
+MarkScriptProcessed = function(debugId, uploaded, skipReason, script, detail)
     if MappedScriptIds[debugId] then return end
 
     MappedScriptIds[debugId] = true
@@ -847,43 +974,85 @@ MarkScriptProcessed = function(debugId, uploaded)
     SourcesProcessed += 1
     if uploaded then
         MappedSources += 1
+    else
+        skipReason = skipReason or "decompile_error"
+        if skipReason == "no_bytecode" then
+            SkipStats.noBytecode += 1
+        elseif skipReason == "timeout" then
+            SkipStats.timeout += 1
+        elseif skipReason == "server_stub" then
+            SkipStats.serverStub += 1
+        else
+            SkipStats.decompileError += 1
+        end
+
+        if script and #SkippedScriptsList < 1000 then
+            local fullName = "Unknown"
+            pcall(function() fullName = script:GetFullName() end)
+            table.insert(SkippedScriptsList, {
+                path = fullName,
+                className = script.ClassName or "Script",
+                reason = skipReason,
+                detail = detail or "",
+            })
+        end
     end
 
     if SourcesProcessed >= SourcesToMap then
+        UpgradeFallbacksOnMapping = false
         PublishScriptMappingStatus(true)
     end
 end
 
 local function MapScriptSource(script)
-    local debugId = script:GetDebugId()
+    if not script then return end
+    local okId, debugId = pcall(function() return script:GetDebugId() end)
+    if not okId or not debugId then return end
     if MappedScriptIds[debugId] then return end
-    if not IsScriptMappingTransportReady(ScriptSourceUploadClientId) then return end
 
-    local source = DecompileScriptSource(script)
-    if not source then
-        MarkScriptProcessed(debugId, false)
+    if not IsScriptMappingTransportReady(ScriptSourceUploadClientId) then
+        task.delay(0.5, function()
+            if MappedSourceLimiter and not MappedScriptIds[debugId] then
+                pcall(function() MappedSourceLimiter:QueueOperation(script) end)
+            end
+        end)
+        return
+    end
+
+    local source, skipReason, detail, meta = DecompileScriptSource(script, {
+        mode = "bulk",
+        upgradeFallback = UpgradeFallbacksOnMapping,
+    })
+    if not source or skipReason then
+        MarkScriptProcessed(debugId, false, skipReason or "unknown", script, detail)
         return
     end
 
     ScriptInstanceMap[debugId] = script
-    script.Destroying:Once(function()
-        ScriptInstanceMap[debugId] = nil
+    pcall(function()
+        script.Destroying:Once(function()
+            ScriptInstanceMap[debugId] = nil
+        end)
     end)
 
     if UploadQueueDebugIds[debugId] then return end
     UploadQueueDebugIds[debugId] = debugId
+    local fullName = "Unknown"
+    pcall(function() fullName = script:GetFullName() end)
     table.insert(UploadQueue, {
         debugId = debugId,
-        path = script:GetFullName(),
+        path = fullName,
         source = source,
+        provider = meta and meta.provider or nil,
+        isFallback = meta ~= nil and meta.isFallback == true,
         attempts = 0,
     })
 end
 
 MappedSourceLimiter = Ratelimiter.new({
     Burst = {
-        Time = 0.5,
-        Max = 4,
+        Time = 0.25,
+        Max = 6,
     },
 
     MainCallback = MapScriptSource
@@ -1018,7 +1187,15 @@ local function ResetScriptMappingState(clientId)
     MappedSources = 0
     HasStartedMapping = false
     ScriptMappingFinished = false
+    UpgradeFallbacksOnMapping = false
     ScriptSourceUploadClientId = clientId
+    SkipStats = {
+        noBytecode = 0,
+        timeout = 0,
+        decompileError = 0,
+        serverStub = 0,
+    }
+    table.clear(SkippedScriptsList)
 
     if ScriptDescendantAddedConnection then
         ScriptDescendantAddedConnection:Disconnect()
@@ -1048,16 +1225,67 @@ local function WaitForBridgeClientId(Bridge)
     return nil
 end
 
+CurrentSession.cleanup = function()
+    CurrentSession.running = false
+    if ActiveBridge then
+        pcall(function()
+            ActiveBridge.Connected = false
+            if ActiveBridge.WebSocket then
+                ActiveBridge.WebSocket:Close()
+            end
+        end)
+        ActiveBridge = nil
+    end
+    if ScriptDescendantAddedConnection then
+        pcall(function()
+            ScriptDescendantAddedConnection:Disconnect()
+        end)
+        ScriptDescendantAddedConnection = nil
+    end
+    if UploadQueueThread then
+        pcall(function()
+            task.cancel(UploadQueueThread)
+        end)
+        UploadQueueThread = nil
+    end
+    table.clear(UploadQueue)
+    table.clear(UploadQueueDebugIds)
+    SkipStats = {
+        noBytecode = 0,
+        timeout = 0,
+        decompileError = 0,
+        serverStub = 0,
+    }
+    table.clear(SkippedScriptsList)
+end
+
 --// Main Loop \\--
-while true do
+while CurrentSession.running do
     local success, Bridge = pcall(CreateBridge)
     
+    if not CurrentSession.running then
+        if success and Bridge then
+            pcall(function()
+                Bridge.Connected = false
+                if Bridge.WebSocket then Bridge.WebSocket:Close() end
+            end)
+        end
+        break
+    end
+
     if not success then
         task.wait(3)
         continue
     end
 
     local clientId = WaitForBridgeClientId(Bridge)
+    if not CurrentSession.running or (Bridge and Bridge.Displaced) then
+        pcall(function()
+            Bridge.Connected = false
+            if Bridge.WebSocket then Bridge.WebSocket:Close() end
+        end)
+        break
+    end
     if clientId then
         ActiveBridge = Bridge
         StartUploadQueue()
@@ -1092,6 +1320,17 @@ while true do
                 task.defer(error, runErr, 0)
             end
         end)
+    end)
+
+    Bridge:BindToType("resync-scripts", function(data)
+        if ActiveBridge and ActiveBridge.ClientId then
+            warn("[roblox-executor-mcp] Resync requested from server/dashboard")
+            ResetScriptMappingState(ActiveBridge.ClientId)
+            UpgradeFallbacksOnMapping = true
+            task.defer(StartScriptMapping, ActiveBridge.ClientId)
+            return { ok = true, message = "Resync started" }
+        end
+        return { ok = false, error = "Active bridge not ready" }
     end)
 
     Bridge:BindToTypeRaw("get-console-output", function(data)
@@ -1214,16 +1453,25 @@ while true do
             assert(not (scriptInstance:IsA("Script") and scriptInstance.RunContext == Enum.RunContext.Server), "Script instance is a Server Script.")
         end
 
-        source = DecompileScriptSource(scriptInstance)
+        local meta
+        source, _, _, meta = DecompileScriptSource(scriptInstance, {
+            mode = "interactive",
+            upgradeFallback = data.upgradeFallback == true,
+            forceRefresh = data.forceRefresh == true,
+        })
         assert(source, "Failed to decompile script.")
 
         local debugId = scriptInstance:GetDebugId()
-        if ScriptSourceUploadClientId and not MappedScriptIds[debugId] then
+        local isPrimaryResult = meta ~= nil and meta.isFallback ~= true
+        local shouldUpload = not MappedScriptIds[debugId] or isPrimaryResult
+        if ScriptSourceUploadClientId and shouldUpload then
             local uploaded = UploadScriptSourceBatch(ScriptSourceUploadClientId, {
                 {
                     debugId = debugId,
                     path = scriptInstance:GetFullName(),
                     source = source,
+                    provider = meta and meta.provider or nil,
+                    isFallback = meta ~= nil and meta.isFallback == true,
                 }
             }, ScriptMappingFinished)
 
@@ -2050,5 +2298,9 @@ while true do
         ActiveBridge = nil
     end
     
+    if not CurrentSession.running or (Bridge and Bridge.Displaced) then
+        break
+    end
+
     task.wait(1)
 end

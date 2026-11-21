@@ -20,6 +20,7 @@ export function setActiveClientId(clientId: string): void {
 export function resetRegistry(): void {
   clientRegistry.clear();
   wsToClientId.clear();
+  activeClientId = undefined;
 }
 
 export function registerClient(info: {
@@ -31,6 +32,37 @@ export function registerClient(info: {
   transport: "ws" | "http";
   ws?: WebSocket;
 }): string {
+  // Check for duplicate session from same user in same game server
+  let wasPreviousActive = false;
+  if (info.userId > 0 && info.jobId) {
+    for (const [existingId, existingClient] of clientRegistry.entries()) {
+      if (
+        existingClient.userId === info.userId &&
+        existingClient.jobId === info.jobId
+      ) {
+        if (activeClientId === existingId) {
+          wasPreviousActive = true;
+        }
+        console.error(
+          `[Registry] Duplicate session detected for ${info.username} (${existingId}). Displacing old session...`
+        );
+        if (existingClient.ws && existingClient.ws.readyState === WebSocket.OPEN) {
+          try {
+            existingClient.ws.send(
+              JSON.stringify({
+                type: "displaced",
+                reason: "Replaced by newer session from same client",
+              })
+            );
+            existingClient.ws.close(1000, "Replaced by newer session");
+          } catch (_) {}
+        }
+        unregisterClient(existingId);
+        break;
+      }
+    }
+  }
+
   const clientId = crypto.randomUUID();
   const entry: RobloxClient = {
     clientId,
@@ -48,6 +80,9 @@ export function registerClient(info: {
   clientRegistry.set(clientId, entry);
   if (info.ws) {
     wsToClientId.set(info.ws, clientId);
+  }
+  if (wasPreviousActive || !activeClientId) {
+    activeClientId = clientId;
   }
   console.error(
     `[Registry] Client registered: ${clientId} (${info.username} @ ${info.placeName}, ${info.transport})`
@@ -68,6 +103,9 @@ export function unregisterClient(clientId: string): void {
   }
   clientRegistry.delete(clientId);
   clearScriptSourceIndex(clientId);
+  if (activeClientId === clientId) {
+    activeClientId = undefined;
+  }
   console.error(`[Registry] Client unregistered: ${clientId}`);
 }
 

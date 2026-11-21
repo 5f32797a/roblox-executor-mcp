@@ -46,10 +46,17 @@ export async function GET(req: IncomingMessage, res: ServerResponse, url: URL): 
         lines: s.source.split("\n").length,
         bytes: s.source.length,
         updatedAt: s.updatedAt,
+        provider: s.provider,
+        isFallback: s.isFallback === true,
         hasEmbeddings: canRead
           ? getScriptIndexStatus(s.debugId, index, settings).isFullyIndexed
           : false,
       })),
     })
   );
+}
+
+export async function POST(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  const { POST: resyncHandler } = await import("./scripts/resync.js");
+  return resyncHandler(req, res);
 }

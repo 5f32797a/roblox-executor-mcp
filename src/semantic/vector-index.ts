@@ -11,6 +11,7 @@ const CHUNK_LINES = 80;
 const CHUNK_OVERLAP_LINES = 20;
 const CHUNKING_VERSION = "lines-80-overlap-20-v1";
 const OPENAI_EMBEDDING_BATCH_SIZE = 64;
+const OPENAI_EMBEDDING_CONCURRENCY = 3;
 const OLLAMA_EMBEDDING_BATCH_SIZE = 8;
 
 export interface SemanticSearchResult {
@@ -280,60 +281,80 @@ async function embedMissingChunks(
   });
 
   const batchSize = getEmbeddingBatchSize(settings);
+  const batches: ScriptChunk[][] = [];
   for (let i = 0; i < toEmbed.length; i += batchSize) {
-    const batch = toEmbed.slice(i, i + batchSize);
-    const embeddingPromise = embedTexts(
-      settings,
-      batch.map((chunk) => chunk.body)
-    );
+    batches.push(toEmbed.slice(i, i + batchSize));
+  }
 
-    for (let j = 0; j < batch.length; j += 1) {
-      const chunk = batch[j]!;
-      const chunkPromise = embeddingPromise.then((embeddings) => {
-        const embedding = embeddings[j];
-        if (!embedding) {
-          throw new Error("Embedding provider returned fewer vectors than expected.");
-        }
-        return embedding;
-      });
-      chunkPromise.catch(() => undefined);
-      inFlightEmbeddingsByKey.set(`${sessionCacheKey}\0${chunk.embeddingId}`, chunkPromise);
-    }
+  let nextBatchIndex = 0;
+  let embeddedNewCount = 0;
+  const concurrency = Math.min(
+    batches.length,
+    settings.provider === "openai" ? OPENAI_EMBEDDING_CONCURRENCY : 1
+  );
 
-    try {
-      const embeddings = await embeddingPromise;
+  // Keep multiple batches queued in llama-server so GPU/CPU never drop to 0% between HTTP round-trips.
+  const runBatchWorker = async (): Promise<void> => {
+    while (nextBatchIndex < batches.length) {
+      const batch = batches[nextBatchIndex++]!;
+      const embeddingPromise = embedTexts(
+        settings,
+        batch.map((chunk) => chunk.body)
+      );
+
       for (let j = 0; j < batch.length; j += 1) {
         const chunk = batch[j]!;
-        const embedding = embeddings[j];
-        if (!embedding) continue;
-        session.vectors.set(chunk.embeddingId, embedding);
-      }
-
-      if (settings.saveEmbeddingsToDisk) {
-        await writePersistedEmbeddings(
-          batch.flatMap((chunk, index) => {
-            const embedding = embeddings[index];
-            return embedding
-              ? [{ key: persistentEmbeddingKey(settings, chunk.embeddingId), embedding }]
-              : [];
-          })
-        ).catch((error) => {
-          console.error(`[Semantic] Failed to save embedding cache: ${String(error)}`);
+        const chunkPromise = embeddingPromise.then((embeddings) => {
+          const embedding = embeddings[j];
+          if (!embedding) {
+            throw new Error("Embedding provider returned fewer vectors than expected.");
+          }
+          return embedding;
         });
+        chunkPromise.catch(() => undefined);
+        inFlightEmbeddingsByKey.set(`${sessionCacheKey}\0${chunk.embeddingId}`, chunkPromise);
       }
-    } finally {
-      for (const chunk of batch) {
-        inFlightEmbeddingsByKey.delete(`${sessionCacheKey}\0${chunk.embeddingId}`);
+
+      try {
+        const embeddings = await embeddingPromise;
+        for (let j = 0; j < batch.length; j += 1) {
+          const chunk = batch[j]!;
+          const embedding = embeddings[j];
+          if (!embedding) continue;
+          session.vectors.set(chunk.embeddingId, embedding);
+        }
+
+        if (settings.saveEmbeddingsToDisk) {
+          await writePersistedEmbeddings(
+            batch.flatMap((chunk, index) => {
+              const embedding = embeddings[index];
+              return embedding
+                ? [{ key: persistentEmbeddingKey(settings, chunk.embeddingId), embedding }]
+                : [];
+            })
+          ).catch((error) => {
+            console.error(`[Semantic] Failed to save embedding cache: ${String(error)}`);
+          });
+        }
+      } finally {
+        for (const chunk of batch) {
+          inFlightEmbeddingsByKey.delete(`${sessionCacheKey}\0${chunk.embeddingId}`);
+        }
       }
+
+      embeddedNewCount += batch.length;
+      onProgress?.({
+        message: `Embedded ${Math.min(embeddedNewCount, toEmbed.length)} of ${toEmbed.length} new unique chunks`,
+        completed: countEmbeddedChunkAliases(session, chunks),
+        total: chunks.length,
+      });
+
+      await new Promise((resolve) => setImmediate(resolve));
     }
+  };
 
-    onProgress?.({
-      message: `Embedded ${Math.min(i + batch.length, toEmbed.length)} of ${toEmbed.length} new unique chunks`,
-      completed: countEmbeddedChunkAliases(session, chunks),
-      total: chunks.length,
-    });
-
-    await new Promise((resolve) => setImmediate(resolve));
+  if (concurrency > 0) {
+    await Promise.all(Array.from({ length: concurrency }, () => runBatchWorker()));
   }
 
   if (waitingForExisting.length > 0) {

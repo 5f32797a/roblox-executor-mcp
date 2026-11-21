@@ -275,6 +275,7 @@
                             <h3 class="sidebar-section-title">Scripts Synced</h3>
                             <div class="github-progress">
                                 <div class="github-progress-segment" id="syncProgressFill" style="width: 0%; background: var(--blue);"></div>
+                                <div class="github-progress-segment" id="skipProgressFill" style="width: 0%; background: #f59e0b;"></div>
                             </div>
                             <div class="github-legend">
                                 <div class="github-legend-item">
@@ -283,9 +284,20 @@
                                     <span class="github-legend-value" id="scriptsSyncCount">0/0</span>
                                     <span class="github-legend-perc" id="scriptsSyncPerc">0%</span>
                                 </div>
+                                <div class="github-legend-item" id="scriptsSkipLegend" style="display: none; cursor: pointer;">
+                                    <span class="github-legend-dot" style="background: #f59e0b;"></span>
+                                    <span class="github-legend-label">Skipped</span>
+                                    <span class="github-legend-value" id="scriptsSkipCount">0</span>
+                                    <span class="github-legend-perc" id="scriptsSkipPerc">0%</span>
+                                </div>
                             </div>
-                            <div class="sidebar-section-footer">
+                            <div class="sync-breakdown-badges" id="syncBreakdownBadges"></div>
+                            <div class="sidebar-section-footer sidebar-section-footer--sync">
                                 <span class="scripts-sync-badge" id="scriptsSyncStatus">Syncing</span>
+                                <div class="sync-actions-group">
+                                    <button class="view-skipped-btn" id="viewSkippedBtn" style="display: none;">View Skipped</button>
+                                    <button class="resync-scripts-btn" id="resyncScriptsBtn" style="display: none;">Re-sync</button>
+                                </div>
                             </div>
                         </div>
 
@@ -486,6 +498,48 @@
     </div>
     <!-- Toast notifications -->
     <div class="toast-container" id="toastContainer"></div>
+
+    <!-- Skipped Scripts Modal -->
+    <div class="modal-overlay modal-overlay--large" id="skippedScriptsModal">
+        <div class="modal-dialog modal-dialog--large">
+            <div class="modal-header">
+                <div class="modal-title-row">
+                    <div class="modal-title" id="skippedModalTitle">Skipped Scripts</div>
+                    <button class="modal-close-icon" id="closeSkippedModalBtn" aria-label="Close">&times;</button>
+                </div>
+                <div class="modal-desc" id="skippedModalDesc">Scripts that could not be decompiled or extracted from this game instance.</div>
+            </div>
+            <div class="modal-search-row">
+                <input type="text" class="modal-search-input" id="skippedSearchInput" placeholder="Filter by script name or path..." autocomplete="off">
+            </div>
+            <div class="modal-pill-filters" id="skippedFilterPills">
+                <button class="modal-pill active" data-filter="all">All (<span id="pillCountAll">0</span>)</button>
+                <button class="modal-pill" data-filter="no_bytecode">No Bytecode (<span id="pillCountBytecode">0</span>)</button>
+                <button class="modal-pill" data-filter="timeout">Timeout (<span id="pillCountTimeout">0</span>)</button>
+                <button class="modal-pill" data-filter="decompile_error">Error (<span id="pillCountError">0</span>)</button>
+                <button class="modal-pill" data-filter="server_stub">Server Stub (<span id="pillCountServer">0</span>)</button>
+            </div>
+            <div class="skipped-table-container">
+                <table class="skipped-table">
+                    <thead>
+                        <tr>
+                            <th style="min-width: 320px;">Script Path</th>
+                            <th style="width: 130px;">Class</th>
+                            <th style="width: 140px;">Reason</th>
+                        </tr>
+                    </thead>
+                    <tbody id="skippedTableBody">
+                    </tbody>
+                </table>
+                <div class="skipped-empty-state" id="skippedEmptyState" style="display: none;">
+                    No skipped scripts match your filter.
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button class="modal-btn modal-btn--cancel" id="skippedModalCloseBtn">Close</button>
+            </div>
+        </div>
+    </div>
 
     <!-- Confirmation Modal -->
     <div class="modal-overlay" id="confirmModal">
