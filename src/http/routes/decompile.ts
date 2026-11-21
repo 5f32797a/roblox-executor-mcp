@@ -70,6 +70,7 @@ export async function POST(req: IncomingMessage, res: ServerResponse): Promise<v
       clientId: cleanString(body.clientId, 160),
       requestedProvider: cleanString(body.requestedProvider, 80),
       disabledProviders: Array.isArray(body.disabledProviders) ? body.disabledProviders : undefined,
+      useDiskCache: true,
     });
 
     json(res, result.ok || result.needsBuiltin ? 200 : 502, result);

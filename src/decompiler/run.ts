@@ -15,6 +15,16 @@ import {
   shouldSkipDecompilerProvider,
 } from "./health.js";
 import { compileCustomDecompilerWorkflow } from "./custom-workflow.js";
+import {
+  getCached,
+  hashBytecode,
+  putCached,
+  recordFallbackSave,
+  recordFallbackUpgrade,
+  recordHit,
+  recordMiss,
+  recordWin,
+} from "../decompile/cache.js";
 
 export interface DecompileInput {
   bytecodeBase64: string;
@@ -24,6 +34,7 @@ export interface DecompileInput {
   clientId?: string;
   requestedProvider?: string;
   disabledProviders?: unknown[];
+  useDiskCache?: boolean;
 }
 
 export interface DecompileResult {
@@ -666,11 +677,42 @@ export async function decompileBytecode(
   const attemptedProviders: DecompilerProviderId[] = [];
   const deadline = Date.now() + (runtime.overallTimeoutMs || 12000);
 
+  const useDiskCache = input.useDiskCache === true;
+  const diskHash = useDiskCache ? hashBytecode(bytecode) : undefined;
+  const cachedEntry = diskHash ? getCached(diskHash) : null;
+  const hasHigherPriorityCandidate = resolved.orderedProviders.some((id) => id !== "builtin");
+  const requestedMismatch = Boolean(
+    input.requestedProvider && cachedEntry && cachedEntry.provider !== input.requestedProvider
+  );
+
+  if (
+    useDiskCache &&
+    cachedEntry &&
+    !requestedMismatch &&
+    (!cachedEntry.isFallback || !hasHigherPriorityCandidate)
+  ) {
+    recordHit();
+    return {
+      ok: true,
+      providerId: isDecompilerProviderId(cachedEntry.provider) ? cachedEntry.provider : "builtin",
+      source: cachedEntry.source,
+      attempts: [...resolved.skippedAttempts, "[cache] disk hit"],
+      attemptedProviders: [],
+    };
+  }
+  if (useDiskCache) {
+    recordMiss();
+  }
+
   for (const id of resolved.orderedProviders) {
     const provider = settings.providers[id];
     if (!provider?.enabled) continue;
 
     if (id === "builtin" && !input.builtinSource) {
+      if (useDiskCache && cachedEntry) {
+        attempts.push("[builtin] skipped client handshake because cached fallback exists.");
+        continue;
+      }
       if (input.builtinAvailable) {
         attemptedProviders.push(id);
         const releaseReservation = startProviderAttempt(id);
@@ -718,10 +760,29 @@ export async function decompileBytecode(
 
     if (result.ok && typeof result.result === "string" && result.result !== "") {
       recordDecompilerProviderSuccess(id, result.latencyMs, runtime, input.clientId);
+      const source = `-- Decompiled with ${displayName}\n${result.result}`;
+      if (useDiskCache && diskHash) {
+        const isFallback = id === "builtin";
+        putCached(diskHash, {
+          source,
+          provider: id,
+          decompiledAt: Date.now(),
+          durationMs: result.latencyMs,
+          bytes: bytecode.length,
+          isFallback,
+        });
+        if (cachedEntry?.isFallback && !isFallback) {
+          recordFallbackUpgrade();
+        } else if (isFallback) {
+          recordFallbackSave(id);
+        } else {
+          recordWin(id);
+        }
+      }
       return {
         ok: true,
         providerId: id,
-        source: `-- Decompiled with ${displayName}\n${result.result}`,
+        source,
         attempts,
         attemptedProviders,
       };
@@ -738,6 +799,17 @@ export async function decompileBytecode(
       clientId: input.clientId,
     });
     attempts.push(`[${id}] ${error}`);
+  }
+
+  if (useDiskCache && cachedEntry) {
+    recordHit();
+    return {
+      ok: true,
+      providerId: isDecompilerProviderId(cachedEntry.provider) ? cachedEntry.provider : "builtin",
+      source: cachedEntry.source,
+      attempts: [...attempts, "[cache] fallback to cached source"],
+      attemptedProviders,
+    };
   }
 
   if (attempts.length === 0) {

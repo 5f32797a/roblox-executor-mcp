@@ -4,6 +4,7 @@ import registerListClients from "./impl/clients/list-clients.js";
 
 import registerExecute from "./impl/execution/execute.js";
 import registerExecuteFile from "./impl/execution/execute-file.js";
+import registerHotReload from "./impl/execution/hot-reload.js";
 
 import registerGetScriptContent from "./impl/inspection/get-script-content.js";
 import registerGetDataByCode from "./impl/inspection/get-data-by-code.js";
@@ -13,6 +14,7 @@ import registerScriptGrep from "./impl/inspection/script-grep.js";
 import registerSemanticSearchScripts from "./impl/inspection/semantic-search-scripts.js";
 import registerGetGameInfo from "./impl/inspection/get-game-info.js";
 import registerGetDescendantsTree from "./impl/inspection/get-descendants-tree.js";
+import registerDumpVisibleUi from "./impl/inspection/dump-visible-ui.js";
 
 import registerRemoteSpy from "./impl/remote-spy/remote-spy.js";
 
@@ -22,6 +24,18 @@ import registerClickButton from "./impl/gui/click-button.js";
 import registerScreenshotWindow from "./impl/windows/screenshot-window.js";
 import registerListRobloxWindows from "./impl/windows/list-roblox-windows.js";
 
+import registerEnsureHydroxide from "./impl/hydroxide/ensure-hydroxide.js";
+import registerScanUpvalues from "./impl/hydroxide/scan-upvalues.js";
+import registerScanConstants from "./impl/hydroxide/scan-constants.js";
+import registerListModules from "./impl/hydroxide/list-modules.js";
+import registerSpyClosure from "./impl/hydroxide/spy-closure.js";
+
+import registerEnsureScanX from "./impl/scanx/ensure-scanx.js";
+import registerScanXMemory from "./impl/scanx/search-memory.js";
+import registerScanXRemotes from "./impl/scanx/search-remotes.js";
+import registerScanXScripts from "./impl/scanx/search-scripts.js";
+import registerScanXCallers from "./impl/scanx/find-callers.js";
+
 export function registerAllTools(server: McpServer): void {
   registerSetActiveClient(server);
 
@@ -29,6 +43,7 @@ export function registerAllTools(server: McpServer): void {
 
   registerExecute(server);
   registerExecuteFile(server);
+  registerHotReload(server);
 
   registerGetScriptContent(server);
   registerGetDataByCode(server);
@@ -38,6 +53,7 @@ export function registerAllTools(server: McpServer): void {
   registerSemanticSearchScripts(server);
   registerGetGameInfo(server);
   registerGetDescendantsTree(server);
+  registerDumpVisibleUi(server);
 
   registerRemoteSpy(server);
 
@@ -46,4 +62,16 @@ export function registerAllTools(server: McpServer): void {
 
   registerScreenshotWindow(server);
   registerListRobloxWindows(server);
+
+  registerEnsureHydroxide(server);
+  registerScanUpvalues(server);
+  registerScanConstants(server);
+  registerListModules(server);
+  registerSpyClosure(server);
+
+  registerEnsureScanX(server);
+  registerScanXMemory(server);
+  registerScanXRemotes(server);
+  registerScanXScripts(server);
+  registerScanXCallers(server);
 }

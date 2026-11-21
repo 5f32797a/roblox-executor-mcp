@@ -71,6 +71,9 @@ while IsCurrentConnector() do
         require("./handlers/remote-spy/logs"),
         require("./handlers/remote-spy/control"),
         require("./handlers/input"),
+        require("./handlers/hot-reload"),
+        require("./handlers/hydroxide"),
+        require("./handlers/scanx"),
     }
     for _, registerHandlers in registrars do
         registerHandlers(context, Bridge)

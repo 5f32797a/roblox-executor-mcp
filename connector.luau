@@ -3585,6 +3585,453 @@ message="Successfully fired click signals on Button."
 end)
 end end function a.t():typeof(__modImpl())local b=a.cache.t if not b then b={c=__modImpl()}a.cache.t=b end return b.c end end do local function __modImpl()
 
+return function(b,c)
+local d=b.Environment or(type(getgenv)=="function"and getgenv())or _G
+local e=b.Compatibility
+local f=if e and type(e.Lookup)=="function"
+then e.Lookup
+else function(f)
+return d[f]or _G[f]
+end
+
+d.__mcp_hr_state=d.__mcp_hr_state or{}
+
+c:BindToType("hot-reload",function(g)
+local h=g.source or""
+local i=g.label or"live"
+local j=g.stateKey or i
+
+
+d.__mcp_hr_state[j]=d.__mcp_hr_state[j]or{}
+d.STATE=d.__mcp_hr_state[j]
+
+local k=f"loadstring"
+if type(k)~="function"then
+return{status="compile-error",error="loadstring is unavailable on this executor"}
+end
+
+local l,m=k(h,"@"..i)
+if not l then
+if type(c.PushEvent)=="function"then
+c:PushEvent("hot-reload-applied",{label=i,ok=false,error=m})
+end
+return{status="compile-error",error=m}
+end
+
+local n,o=pcall(l)
+if type(c.PushEvent)=="function"then
+c:PushEvent("hot-reload-applied",{
+label=i,
+ok=n,
+error=n and nil or tostring(o),
+stateKey=j,
+})
+end
+
+if not n then
+return{status="runtime-error",error=tostring(o)}
+end
+return{status="applied",label=i}
+end)
+end end function a.u():typeof(__modImpl())local b=a.cache.u if not b then b={c=__modImpl()}a.cache.u=b end return b.c end end do local function __modImpl()
+
+return function(b,c)
+local d=b.Compatibility
+local e=b.Environment or(type(getgenv)=="function"and getgenv())or _G
+local f=if d and type(d.Lookup)=="function"
+then d.Lookup
+else function(f)
+return e[f]or _G[f]
+end
+
+local function httpGet(g)
+if d and type(d.HttpGet)=="function"then
+return d.HttpGet(g)
+end
+return game:HttpGet(g)
+end
+
+local function setThreadIdentity(g)
+if d and type(d.SetThreadIdentity)=="function"then
+return d.SetThreadIdentity(g)
+end
+return false
+end
+
+c:BindToType("ensure-hydroxide",function(g)
+if e.oh then
+return{status="already_loaded"}
+end
+local h=f"loadstring"
+if type(h)~="function"then
+return{status="error",error="loadstring is unavailable on this executor"}
+end
+
+local i=g.url or"https://gitlab.com/DexCodeSX/MC-Hydroxide/-/raw/release/hydroxide.lua"
+local j,k=pcall(function()
+local j=httpGet(i)
+local k,l=h(j,"hydroxide")
+assert(k,l)
+k()
+end)
+if not j then
+return{status="error",error=tostring(k)}
+end
+
+local l=os.clock()+5
+while not e.oh and os.clock()<l do
+task.wait(0.05)
+end
+return{status=e.oh and"loaded"or"no-oh-global",url=i}
+end)
+
+c:BindToType("hydroxide-scan-upvalues",function(g)
+if not e.oh then
+return{status="not-loaded"}
+end
+local h=f"getgc"
+local i=f"getupvalues"
+local j=f"checkclosure"or f"isexecutorclosure"
+if type(h)~="function"or type(i)~="function"then
+return{status="unsupported",error="getgc/getupvalues unavailable on this executor"}
+end
+
+local k=(g.query or""):lower()
+local l=tonumber(g.limit)or 25
+local m={}
+for n,o in h()do
+if typeof(o)=="function"and(type(j)~="function"or not j(o))then
+local p,q=pcall(i,o)
+if p and q then
+for r,s in pairs(q)do
+local t=typeof(s)
+local u=t=="string"and s or tostring(s)
+if k==""or u:lower():find(k,1,true)or t:lower():find(k,1,true)then
+local v=(debug and debug.getinfo and debug.getinfo(o))or{}
+table.insert(m,{
+index=r,
+type=t,
+value=u:sub(1,120),
+source=v.source,
+line=v.currentline,
+name=v.name,
+})
+if#m>=l then break end
+end
+end
+end
+end
+if#m>=l then break end
+end
+return{count=#m,results=m}
+end)
+
+c:BindToType("hydroxide-scan-constants",function(g)
+if not e.oh then
+return{status="not-loaded"}
+end
+local h=f"getgc"
+local i=f"getconstants"
+local j=f"checkclosure"or f"isexecutorclosure"
+if type(h)~="function"or type(i)~="function"then
+return{status="unsupported",error="getgc/getconstants unavailable on this executor"}
+end
+
+local k=(g.query or""):lower()
+local l=tonumber(g.limit)or 25
+local m={}
+for n,o in h()do
+if typeof(o)=="function"and(type(j)~="function"or not j(o))then
+local p,q=pcall(i,o)
+if p and q then
+for r,s in pairs(q)do
+local t=typeof(s)
+local u=tostring(s)
+if k==""or u:lower():find(k,1,true)then
+local v=(debug and debug.getinfo and debug.getinfo(o))or{}
+table.insert(m,{
+index=r,
+type=t,
+value=u:sub(1,120),
+source=v.source,
+line=v.currentline,
+})
+if#m>=l then break end
+end
+end
+end
+end
+if#m>=l then break end
+end
+return{count=#m,results=m}
+end)
+
+c:BindToType("hydroxide-list-modules",function(g)
+local h=f"getloadedmodules"
+if type(h)~="function"then
+return{status="unsupported",error="getloadedmodules unavailable on this executor"}
+end
+
+local i=(g.query or""):lower()
+local j=tonumber(g.limit)or 50
+local k={}
+for l,m in h()do
+local n=m:GetFullName()
+if i==""or n:lower():find(i,1,true)then
+table.insert(k,{path=n,name=m.Name,debugId=m:GetDebugId()})
+if#k>=j then break end
+end
+end
+return{count=#k,results=k}
+end)
+
+if not e.__mcpClosureSpies then
+e.__mcpClosureSpies={}
+end
+
+c:BindToType("hydroxide-spy-closure",function(g)
+local h=g.action or"list"
+local i=e.__mcpClosureSpies
+if h=="list"then
+local j={}
+for k,l in pairs(i)do
+table.insert(j,{id=k,calls=l.calls,hooked=l.hooked})
+end
+return{count=#j,results=j}
+end
+
+
+local j=g.spyId
+if h=="stop"and j then
+local k=i[j]
+local l=f"restorefunction"
+if k and k.original and type(l)=="function"then
+pcall(l,k.fn)
+end
+i[j]=nil
+return{status="stopped",id=j}
+end
+
+if h=="logs"and j then
+local k=i[j]
+if not k then
+return{status="not-found"}
+end
+return{count=#k.log,results=k.log}
+end
+
+if h=="start"then
+local k=g.getter
+if not k then
+return{status="missing-getter"}
+end
+
+local l=f"loadstring"
+local m=f"hookfunction"
+local n=f"newcclosure"
+local o=f"checkcaller"
+if
+type(l)~="function"
+or type(m)~="function"
+or type(n)~="function"
+or type(o)~="function"
+then
+return{
+status="unsupported",
+error="hookfunction/newcclosure/checkcaller/loadstring required for closure spying",
+}
+end
+
+local p={
+[print]="print",
+[warn]="warn",
+[error]="error",
+[pcall]="pcall",
+[xpcall]="xpcall",
+[tostring]="tostring",
+[tonumber]="tonumber",
+[type]="type",
+[typeof]="typeof",
+[require]="require",
+[task.wait]="task.wait",
+[task.spawn]="task.spawn",
+[task.defer]="task.defer",
+}
+
+setThreadIdentity(8)
+local q,r=l("return "..k,"spy-getter")
+if not q then
+return{status="compile-error",error=r}
+end
+
+local s,t=pcall(q)
+if not s or typeof(t)~="function"then
+return{status="bad-target",error=tostring(t)}
+end
+
+if p[t]then
+return{
+status="blocked",
+reason="refusing to hook hot global '"..p[t].."', would deadlock the connector",
+}
+end
+
+local u=tostring(t):gsub("function: ","")
+if i[u]then
+return{status="already-hooked",id=u}
+end
+
+local v={fn=t,calls=0,log={},hooked=true}
+local w=50
+v.original=m(t,n(function(...)
+v.calls=v.calls+1
+if#v.log<w and not o()then
+local x={...}
+local y={}
+for z,A in ipairs(x)do
+y[z]=tostring(A):sub(1,80)
+end
+table.insert(v.log,{t=os.clock(),args=y})
+end
+return v.original(...)
+end))
+i[u]=v
+return{status="hooked",id=u}
+end
+
+return{status="unknown-action",action=h}
+end)
+end end function a.v():typeof(__modImpl())local b=a.cache.v if not b then b={c=__modImpl()}a.cache.v=b end return b.c end end do local function __modImpl()
+
+return function(b,c)
+local d=b.Compatibility
+local e=b.Environment or(type(getgenv)=="function"and getgenv())or _G
+local f=if d and type(d.Lookup)=="function"
+then d.Lookup
+else function(f)
+return e[f]or _G[f]
+end
+
+local function httpGet(g)
+if d and type(d.HttpGet)=="function"then
+return d.HttpGet(g)
+end
+return game:HttpGet(g)
+end
+
+c:BindToType("ensure-scanX",function(g)
+if e.scanX then
+return{status="already_loaded",version=e.scanX.version}
+end
+local h=f"loadstring"
+if type(h)~="function"then
+return{status="error",error="loadstring is unavailable on this executor"}
+end
+
+local i=g.url or"https://gitlab.com/DexCodeSX/scanX/-/raw/main/scanX.lua"
+
+e.scanX_headless=true
+local j,k=pcall(function()
+local j=httpGet(i)
+local k,l=h(j,"scanX")
+assert(k,l)
+k()
+end)
+if not j then
+return{status="error",error=tostring(k)}
+end
+
+local l=os.clock()+6
+while not e.scanX and os.clock()<l do
+task.wait(0.05)
+end
+if not e.scanX then
+return{status="no-global",url=i}
+end
+return{status="loaded",version=e.scanX.version,url=i}
+end)
+
+c:BindToType("scanX-memory",function(g)
+if not e.scanX then
+return{status="not-loaded"}
+end
+local h=e.scanX
+local i=tonumber(g.limit)or 50
+pcall(h.scanMemory)
+local j,k=pcall(h.searchMemory,g.query or"",g.regex==true)
+if not j then
+return{status="error",error=tostring(k)}
+end
+local l={}
+for m,n in ipairs(k)do
+l[m]=n
+if m>=i then break end
+end
+return{count=#l,results=l}
+end)
+
+c:BindToType("scanX-remotes",function(g)
+if not e.scanX then
+return{status="not-loaded"}
+end
+local h=e.scanX
+local i=tonumber(g.limit)or 50
+pcall(h.scanRemotes)
+local j,k=pcall(h.searchRemotes,g.query or"",g.regex==true)
+if not j then
+return{status="error",error=tostring(k)}
+end
+local l={}
+for m,n in ipairs(k)do
+l[m]=n
+if m>=i then break end
+end
+return{count=#l,results=l}
+end)
+
+c:BindToType("scanX-scripts",function(g)
+if not e.scanX then
+return{status="not-loaded"}
+end
+local h=e.scanX
+local i=tonumber(g.limit)or 50
+pcall(h.scanScripts)
+local j,k=pcall(h.searchScripts,g.query or"",g.regex==true)
+if not j then
+return{status="error",error=tostring(k)}
+end
+local l={}
+for m,n in ipairs(k)do
+l[m]=n
+if m>=i then break end
+end
+return{count=#l,results=l}
+end)
+
+c:BindToType("scanX-callers",function(g)
+if not e.scanX then
+return{status="not-loaded"}
+end
+local h=e.scanX
+local i=g.name or""
+if i==""then
+return{status="missing-name"}
+end
+pcall(h.scanScripts)
+local j,k=pcall(h.findCallers,i)
+if not j then
+return{status="error",error=tostring(k)}
+end
+local l=tonumber(g.limit)or 60
+local m={}
+for n,o in ipairs(k)do
+m[n]=o
+if n>=l then break end
+end
+return{count=#m,results=m}
+end)
+end end function a.w():typeof(__modImpl())local b=a.cache.w if not b then b={c=__modImpl()}a.cache.w=b end return b.c end end do local function __modImpl()
+
 return function(b)
 local c=b.CreateBridge
 local d=b.Environment
@@ -3657,6 +4104,9 @@ local r={a.n()
 ,a.r()
 ,a.s()
 ,a.t()
+,a.u()
+,a.v()
+,a.w()
 ,
 }
 for s,t in r do
@@ -3689,7 +4139,7 @@ task.wait(1)
 end
 
 print"[roblox-mcp] previous connector stopped, a newer one took over"
-end end function a.u():typeof(__modImpl())local b=a.cache.u if not b then b={c=__modImpl()}a.cache.u=b end return b.c end end end
+end end function a.x():typeof(__modImpl())local b=a.cache.x if not b then b={c=__modImpl()}a.cache.x=b end return b.c end end end
 
 
 
@@ -4036,7 +4486,7 @@ until os.clock()>ac
 return nil
 end
 
-c.MCP_Loaded=true a.u()
+c.MCP_Loaded=true a.x()
 {
 Compatibility=b,
 Environment=c,
