@@ -38,7 +38,7 @@ do
         if ok and type(source) == "table" then table.insert(sources, source) end
     end
     for _, name in {
-        "BridgeURL", "bridgeurl", "DisableWebSocket", "EnableScriptMapping",
+        "BridgeURL", "bridgeurl", "DisableWebSocket", "EnableScriptMapping", "MCP_ScriptMappingStarted",
         "MCP_ScriptMappingWorkers", "MCP_FailedScriptResyncInterval", "MCP_FailedScriptResyncBatchSize",
     } do
         for _, source in sources do
@@ -108,14 +108,7 @@ local getscriptbytecode = getscriptbytecode or function(_) error("Unable to get 
 local GetScriptHash = type(getscripthash) == "function" and getscripthash or nil
 local BuiltInDecompile = type(decompile) == "function" and decompile or nil
 
-local encodeResponse = Compatibility.Request({
-    Url = "https://raw.githubusercontent.com/chadhyatt/LuaEncode/refs/heads/master/src/LuaEncode.lua",
-    Method = "GET",
-})
-assert(encodeResponse.StatusCode == 200 and type(encodeResponse.Body) == "string", "Unable to download the connector serializer.")
-local encodeChunk, encodeError = loadstring(encodeResponse.Body)
-assert(encodeChunk, encodeError)
-local LuaEncode = encodeChunk()
+local LuaEncode = require("./vendor/LuaEncode")
 
 --// Bounded serialization: cap depth / entries / string length and render
 --// Instances as their path so structured tool responses can't flood the
@@ -218,20 +211,50 @@ local function GetStableClientSessionId()
     return Environment.MCP_ClientSessionId
 end
 
+local cachedProductInfoByPlaceId = {}
+local function GetCachedProductInfo(placeId)
+    local numericPlaceId = tonumber(placeId) or 0
+    if numericPlaceId <= 0 then
+        return nil
+    end
+    local cached = cachedProductInfoByPlaceId[numericPlaceId]
+    if type(cached) == "table" then
+        return cached
+    end
+    local ok, productInfo = pcall(function()
+        return MarketplaceService:GetProductInfo(numericPlaceId)
+    end)
+    if ok and type(productInfo) == "table" then
+        cachedProductInfoByPlaceId[numericPlaceId] = productInfo
+        return productInfo
+    end
+    return nil
+end
+
+local function GetPlaceMetadata()
+    local placeId = tonumber(game.PlaceId) or 0
+    local productInfo = GetCachedProductInfo(placeId)
+    return {
+        gameId = tonumber(game.GameId) or 0,
+        placeId = placeId,
+        placeVersion = tonumber(game.PlaceVersion) or 0,
+        placeName = (productInfo and type(productInfo.Name) == "string" and productInfo.Name ~= "")
+            and productInfo.Name
+            or "Unknown",
+        jobId = tostring(game.JobId or ""),
+    }
+end
+
 local function GetRegistrationInfo()
     local player = Players.LocalPlayer
-    local placeName = "Unknown"
-    pcall(function()
-        local productInfo = MarketplaceService:GetProductInfo(game.PlaceId)
-        placeName = productInfo.Name
-    end)
+    local placeMetadata = GetPlaceMetadata()
     return {
         type = "register",
         username = player and player.Name or "Unknown",
         userId = player and player.UserId or 0,
-        placeId = game.PlaceId,
-        jobId = game.JobId,
-        placeName = placeName,
+        placeId = placeMetadata.placeId,
+        jobId = placeMetadata.jobId,
+        placeName = placeMetadata.placeName,
         sessionId = GetStableClientSessionId(),
     }
 end
@@ -275,6 +298,7 @@ local FailedScriptResync = require("./mapping/failed-resync").new(ScriptMappingP
         1,
         math.min(math.floor(tonumber(Environment.MCP_FailedScriptResyncBatchSize) or 8), 32)
     ),
+    IsCurrentConnector = IsCurrentConnector,
 })
 local MappingJobStatus = require("./mapping/job-status").new(
     ScriptMappingPipeline,
@@ -286,6 +310,21 @@ local UploadClient = require("./mapping/upload-client")({
     HttpService = HttpService,
     BridgeURL = BridgeURL,
     JobStatus = MappingJobStatus,
+    GetPlaceMetadata = GetPlaceMetadata,
+    IsCurrentConnector = IsCurrentConnector,
+})
+local PlaceSnapshot = require("./mapping/place-snapshot")({
+    Request = Compatibility.Request,
+    HttpService = HttpService,
+    BridgeURL = BridgeURL,
+    MarketplaceService = MarketplaceService,
+    RobloxReplicatedStorage = RobloxReplicatedStorage,
+    Compatibility = Compatibility,
+    ScriptMappingPipeline = ScriptMappingPipeline,
+    CoreGui = CoreGui,
+    CorePackages = CorePackages,
+    GetCachedProductInfo = GetCachedProductInfo,
+    IsCurrentConnector = IsCurrentConnector,
 })
 local DecompilerClient = require("./decompiler/client")({
     Request = Compatibility.Request,
@@ -315,6 +354,7 @@ local MappingLifecycle = require("./mapping/lifecycle")({
     FailedResync = FailedScriptResync,
     UploadClient = UploadClient,
     DecompilerClient = DecompilerClient,
+    IsCurrentConnector = IsCurrentConnector,
 })
 local StartUploadQueue = UploadClient.StartUploadQueue
 local function PublishScriptMappingStatus()
@@ -356,6 +396,7 @@ require("./bridge/runtime")({
     ResetScriptMappingState = ResetScriptMappingState,
     StartScriptMapping = StartScriptMapping,
     StartFailedScriptResync = StartFailedScriptResync,
+    StartPlaceSnapshot = PlaceSnapshot.Start,
     ResumeDeferredScriptMappings = ResumeDeferredScriptMappings,
     GetScriptByDebugId = GetScriptByDebugId,
     DecompileScriptSource = DecompileScriptSource,

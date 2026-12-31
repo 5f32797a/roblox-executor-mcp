@@ -56,6 +56,86 @@ test("a running index returns partial results without restarting mapping", (t) =
   assert.equal(sent.length, 0, "mapping is not restarted while it runs");
 });
 
+test("mappingDisabled reports syncState=disabled and sourceIndexComplete=false in store and /api/status", async (t) => {
+  const { GET: getStatus } = await import("../dist/http/routes/api/status.js");
+  const { identity } = connect(t, "job-disabled-status");
+  const saved = upsertScriptSources(identity, {
+    mappingDisabled: true,
+    hasFinishedMapping: true,
+    sourcesToMap: 0,
+  });
+
+  assert.equal(saved.mappingDisabled, true);
+  assert.equal(saved.syncState, "disabled");
+  assert.equal(saved.sourceIndexComplete, false);
+
+  let statusCode;
+  let headers;
+  let rawBody = "";
+  await getStatus({}, {
+    writeHead(code, h) { statusCode = code; headers = h; },
+    end(chunk) { rawBody = chunk; },
+  });
+
+  assert.equal(statusCode, 200);
+  assert.equal(headers?.["Cache-Control"], "no-store");
+  const payload = JSON.parse(rawBody);
+  const client = payload.clients.find((c) => c.clientId === identity.clientId);
+  assert.ok(client);
+  assert.equal(client.scriptSync.mappingDisabled, true);
+  assert.equal(client.scriptSync.syncState, "disabled");
+  assert.equal(client.scriptSync.sourceIndexComplete, false);
+});
+
+test("PUT /api/scripts/source updates active revisioned scripts without advancing revision", async (t) => {
+  const { GET: getSource, PUT: putSource } = await import("../dist/http/routes/api/scripts/source.js");
+  const { Readable } = await import("node:stream");
+  const { identity } = connect(t, "job-put-revision");
+
+  upsertScriptSources(identity, {
+    beginMappingSession: true,
+    mappingSessionId: "sess-put",
+    mappingSessionStartedAt: 1000,
+    mappingRevision: 1,
+    sourcesToMap: 1,
+    processedSources: 1,
+    hasFinishedMapping: true,
+    scripts: [{ debugId: "dbg-1", path: "game.ReplicatedStorage.Mod", source: "return 1", scriptHash: "h1" }],
+  });
+
+  const req = Readable.from([
+    Buffer.from(JSON.stringify({ clientId: identity.clientId, debugId: "dbg-1", source: "return 'café'" })),
+  ]);
+  let putCode;
+  let putBody = "";
+  await putSource(req, {
+    writeHead(code) { putCode = code; },
+    end(chunk) { putBody = chunk; },
+  });
+  assert.equal(putCode, 200);
+  assert.equal(JSON.parse(putBody).bytes, Buffer.byteLength("return 'café'", "utf8"));
+
+  let getCode;
+  let getBody = "";
+  getSource(
+    {},
+    { writeHead(code) { getCode = code; }, end(chunk) { getBody = chunk; } },
+    new URL(`http://127.0.0.1:16384/api/scripts/source?clientId=${identity.clientId}&debugId=dbg-1`)
+  );
+  assert.equal(getCode, 200);
+  assert.equal(JSON.parse(getBody).source, "return 'café'");
+
+  const next = upsertScriptSources(identity, {
+    mappingSessionId: "sess-put",
+    mappingRevision: 2,
+    sourcesToMap: 1,
+    processedSources: 1,
+    hasFinishedMapping: true,
+  });
+  assert.equal(next.rejected, false);
+  assert.equal(next.acceptedMappingRevision, 2);
+});
+
 test("relayed script-grep and semantic search start mapping too", async (t) => {
   const { POST: apiTool } = await import("../dist/http/routes/api/tool.js");
   const { Readable } = await import("node:stream");

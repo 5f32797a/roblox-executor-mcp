@@ -17,7 +17,7 @@ local lastStatus
 local function Report(level, message)
     if message == lastStatus then return end
     lastStatus = message
-    local output = if level == "warn" then warn else print
+    local output = if level == "warn" and type(warn) == "function" then warn else print
     output("[roblox-mcp] " .. message)
 end
 
@@ -37,31 +37,40 @@ while IsCurrentConnector() do
         continue
     end
 
-    local clientId = WaitForBridgeClientId(Bridge)
-    if clientId then
+    local function ActivateMappingForClient(activeClientId)
         Report("print", "connected to " .. tostring(Environment.BridgeURL)
             .. " via " .. (if Bridge.WebSocket then "WebSocket" else "HTTP polling")
-            .. " as " .. tostring(clientId))
+            .. " as " .. tostring(activeClientId))
         ScriptMappingPipeline.bridge = Bridge
         StartUploadQueue()
 
-        if ScriptMappingPipeline.clientId ~= clientId then
-            ResetScriptMappingState(clientId)
+        if ScriptMappingPipeline.clientId ~= activeClientId then
+            ResetScriptMappingState(activeClientId)
         end
 
-        -- Mapping decompiles every script in the background. It is heavy enough to crash
-        -- some clients, so it only runs when explicitly enabled.
-        if Environment.EnableScriptMapping == true or Environment.MCP_ScriptMappingStarted == true then
-            StartScriptMapping(clientId)
+        -- Script mapping runs automatically by default. Set Environment.EnableScriptMapping = false to opt out.
+        if Environment.EnableScriptMapping ~= false or Environment.MCP_ScriptMappingStarted == true then
+            StartScriptMapping(activeClientId)
             StartFailedScriptResync()
             ResumeDeferredScriptMappings()
             PublishScriptMappingStatus()
         else
-            ScriptMappingPipeline.clientId = clientId
+            ScriptMappingPipeline.clientId = activeClientId
             ScriptMappingPipeline.disabled = true
             ScriptMappingPipeline.stateVersion += 1
             PublishScriptMappingStatus()
         end
+
+        if type(context.StartPlaceSnapshot) == "function" then
+            context.StartPlaceSnapshot(activeClientId)
+        end
+    end
+
+    local activatedClientId = nil
+    local clientId = WaitForBridgeClientId(Bridge)
+    if clientId then
+        activatedClientId = clientId
+        ActivateMappingForClient(clientId)
     end
 
     local registrars = {
@@ -80,11 +89,15 @@ while IsCurrentConnector() do
     end
 
     if not clientId then
-        Report("warn", "connected, but the server never confirmed registration")
+        Report("warn", "connected, but the server never confirmed registration (will activate when registered)")
     end
 
     -- Also stop waiting when a newer connector takes over this session.
     while Bridge.Connected and IsCurrentConnector() do
+        if Bridge.ClientId and Bridge.ClientId ~= activatedClientId then
+            activatedClientId = Bridge.ClientId
+            ActivateMappingForClient(Bridge.ClientId)
+        end
         task.wait(0.25)
     end
     local replaced = Bridge.Replaced == true

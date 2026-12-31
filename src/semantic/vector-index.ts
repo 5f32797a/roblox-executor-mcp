@@ -1,5 +1,6 @@
 import type { ScriptSourceIndex, StoredScriptSource } from "../bridge/handlers/shared/script-source-store.js";
 import {
+  flushPersistedEmbeddings,
   readPersistedEmbedding,
   writePersistedEmbeddings,
 } from "./embedding-cache.js";
@@ -71,23 +72,51 @@ interface SourceChunkTemplate {
 }
 
 interface SemanticVectorSession {
+  clientId: string;
+  placeId: number;
+  jobId: string;
   vectors: Map<string, number[]>;
 }
 
 const vectorSessionsByKey: Map<string, SemanticVectorSession> = new Map();
 // Keyed by the stored source object so entries die with it and never leak across clients.
 let sourceChunkTemplates = new WeakMap<StoredScriptSource, SourceChunkTemplate[]>();
-const inFlightEmbeddingsByKey: Map<string, Promise<number[]>> = new Map();
+interface InFlightEmbeddingEntry {
+  clientId: string;
+  placeId: number;
+  jobId: string;
+  promise: Promise<number[]>;
+}
+const inFlightEmbeddingsByKey: Map<string, InFlightEmbeddingEntry> = new Map();
 
 function sessionKey(index: ScriptSourceIndex, settings: SemanticSettings): string {
-  return [
+  return JSON.stringify([
     index.clientId,
     index.placeId,
     index.jobId,
     settings.provider,
     getSemanticProviderModel(settings),
     CHUNKING_VERSION,
-  ].join(":");
+  ]);
+}
+
+function pruneStalePlaceSessions(index: ScriptSourceIndex): void {
+  for (const [key, session] of vectorSessionsByKey) {
+    if (
+      session.clientId === index.clientId &&
+      (session.placeId !== index.placeId || session.jobId !== index.jobId)
+    ) {
+      vectorSessionsByKey.delete(key);
+    }
+  }
+  for (const [key, entry] of inFlightEmbeddingsByKey) {
+    if (
+      entry.clientId === index.clientId &&
+      (entry.placeId !== index.placeId || entry.jobId !== index.jobId)
+    ) {
+      inFlightEmbeddingsByKey.delete(key);
+    }
+  }
 }
 
 function chunkId(script: StoredScriptSource, startLine: number, endLine: number): string {
@@ -125,8 +154,16 @@ function buildChunks(scripts: StoredScriptSource[]): ScriptChunk[] {
   return scripts.flatMap(chunkScript);
 }
 
-function getOrCreateSession(key: string): SemanticVectorSession {
-  const session = vectorSessionsByKey.get(key) ?? { vectors: new Map<string, number[]>() };
+function getOrCreateSession(key: string, index: ScriptSourceIndex): SemanticVectorSession {
+  pruneStalePlaceSessions(index);
+  const existing = vectorSessionsByKey.get(key);
+  if (existing) return existing;
+  const session: SemanticVectorSession = {
+    clientId: index.clientId,
+    placeId: index.placeId,
+    jobId: index.jobId,
+    vectors: new Map<string, number[]>(),
+  };
   vectorSessionsByKey.set(key, session);
   return session;
 }
@@ -381,19 +418,44 @@ async function embedMissingChunks(
   const missing = uniqueChunks.filter((chunk) => !session.vectors.has(chunk.embeddingId));
   const waitingForExisting: Promise<void>[] = [];
   const toEmbed: ScriptChunk[] = [];
+  const reserved = new Map<
+    string,
+    {
+      inFlightKey: string;
+      resolve: (embedding: number[]) => void;
+      reject: (error: unknown) => void;
+      settled: boolean;
+    }
+  >();
 
+  // Reserve in-flight slots upfront before the first await so concurrent jobs dedupe every batch.
   for (const chunk of missing) {
     const inFlightKey = `${sessionCacheKey}\0${chunk.embeddingId}`;
     const inFlight = inFlightEmbeddingsByKey.get(inFlightKey);
     if (inFlight) {
       waitingForExisting.push(
-        inFlight.then((embedding) => {
+        inFlight.promise.then((embedding) => {
           session.vectors.set(chunk.embeddingId, embedding);
         })
       );
-    } else {
-      toEmbed.push(chunk);
+      continue;
     }
+
+    let resolve!: (embedding: number[]) => void;
+    let reject!: (error: unknown) => void;
+    const promise = new Promise<number[]>((res, rej) => {
+      resolve = res;
+      reject = rej;
+    });
+    promise.catch(() => undefined);
+    inFlightEmbeddingsByKey.set(inFlightKey, {
+      clientId: session.clientId,
+      placeId: session.placeId,
+      jobId: session.jobId,
+      promise,
+    });
+    reserved.set(chunk.embeddingId, { inFlightKey, resolve, reject, settled: false });
+    toEmbed.push(chunk);
   }
 
   const alreadyEmbedded = countEmbeddedChunkAliases(session, chunks);
@@ -408,60 +470,86 @@ async function embedMissingChunks(
   });
 
   const batchSize = getEmbeddingBatchSize(settings);
-  for (let i = 0; i < toEmbed.length; i += batchSize) {
-    const batch = toEmbed.slice(i, i + batchSize);
-    const embeddingPromise = embedTexts(
-      settings,
-      batch.map((chunk) => chunk.semanticText)
-    );
-
-    for (let j = 0; j < batch.length; j += 1) {
-      const chunk = batch[j]!;
-      const chunkPromise = embeddingPromise.then((embeddings) => {
-        const embedding = embeddings[j];
-        if (!embedding) {
-          throw new Error("Embedding provider returned fewer vectors than expected.");
+  let loopError: unknown = null;
+  try {
+    for (let i = 0; i < toEmbed.length; i += batchSize) {
+      const batch = toEmbed.slice(i, i + batchSize);
+      try {
+        const embeddings = await embedTexts(
+          settings,
+          batch.map((chunk) => chunk.semanticText)
+        );
+        const toPersist: { key: string; embedding: number[] }[] = [];
+        for (let j = 0; j < batch.length; j += 1) {
+          const chunk = batch[j]!;
+          const embedding = embeddings[j];
+          const slot = reserved.get(chunk.embeddingId);
+          if (!embedding) {
+            const err = new Error("Embedding provider returned fewer vectors than expected.");
+            if (slot && !slot.settled) {
+              slot.settled = true;
+              slot.reject(err);
+            }
+            continue;
+          }
+          session.vectors.set(chunk.embeddingId, embedding);
+          if (slot && !slot.settled) {
+            slot.settled = true;
+            slot.resolve(embedding);
+          }
+          if (settings.saveEmbeddingsToDisk) {
+            toPersist.push({
+              key: persistentEmbeddingKey(settings, chunk.embeddingId),
+              embedding,
+            });
+          }
         }
-        return embedding;
+
+        if (toPersist.length > 0) {
+          // Debounced write in embedding-cache.ts avoids O(N^2) full-file rewrites per batch.
+          void writePersistedEmbeddings(toPersist).catch((error) => {
+            console.error(`[Semantic] Failed to queue embedding cache write: ${String(error)}`);
+          });
+        }
+      } catch (error) {
+        loopError = error;
+        for (const chunk of batch) {
+          const slot = reserved.get(chunk.embeddingId);
+          if (slot && !slot.settled) {
+            slot.settled = true;
+            slot.reject(error);
+          }
+        }
+        throw error;
+      } finally {
+        for (const chunk of batch) {
+          const slot = reserved.get(chunk.embeddingId);
+          if (slot) inFlightEmbeddingsByKey.delete(slot.inFlightKey);
+        }
+      }
+
+      onProgress?.({
+        message: `Embedded ${Math.min(i + batch.length, toEmbed.length)} of ${toEmbed.length} new unique chunks`,
+        completed: countEmbeddedChunkAliases(session, chunks),
+        total: chunks.length,
       });
-      chunkPromise.catch(() => undefined);
-      inFlightEmbeddingsByKey.set(`${sessionCacheKey}\0${chunk.embeddingId}`, chunkPromise);
+
+      await new Promise((resolve) => setImmediate(resolve));
     }
-
-    try {
-      const embeddings = await embeddingPromise;
-      for (let j = 0; j < batch.length; j += 1) {
-        const chunk = batch[j]!;
-        const embedding = embeddings[j];
-        if (!embedding) continue;
-        session.vectors.set(chunk.embeddingId, embedding);
-      }
-
-      if (settings.saveEmbeddingsToDisk) {
-        await writePersistedEmbeddings(
-          batch.flatMap((chunk, index) => {
-            const embedding = embeddings[index];
-            return embedding
-              ? [{ key: persistentEmbeddingKey(settings, chunk.embeddingId), embedding }]
-              : [];
-          })
-        ).catch((error) => {
-          console.error(`[Semantic] Failed to save embedding cache: ${String(error)}`);
-        });
-      }
-    } finally {
-      for (const chunk of batch) {
-        inFlightEmbeddingsByKey.delete(`${sessionCacheKey}\0${chunk.embeddingId}`);
+  } finally {
+    const fallbackErr = loopError ?? new Error("Embedding job terminated before completing batch.");
+    for (const slot of reserved.values()) {
+      inFlightEmbeddingsByKey.delete(slot.inFlightKey);
+      if (!slot.settled) {
+        slot.settled = true;
+        slot.reject(fallbackErr);
       }
     }
-
-    onProgress?.({
-      message: `Embedded ${Math.min(i + batch.length, toEmbed.length)} of ${toEmbed.length} new unique chunks`,
-      completed: countEmbeddedChunkAliases(session, chunks),
-      total: chunks.length,
-    });
-
-    await new Promise((resolve) => setImmediate(resolve));
+    if (settings.saveEmbeddingsToDisk) {
+      await flushPersistedEmbeddings().catch((error) => {
+        console.error(`[Semantic] Failed to flush embedding cache: ${String(error)}`);
+      });
+    }
   }
 
   if (waitingForExisting.length > 0) {
@@ -491,6 +579,16 @@ export async function semanticSearchScripts(
   onProgress?: (progress: SemanticSearchProgress) => void
 ): Promise<SemanticSearchOutput> {
   const chunks = buildChunks(index.scripts);
+  if (chunks.length === 0) {
+    return {
+      results: [],
+      chunkCount: 0,
+      embeddedChunks: 0,
+      sourceIndexComplete: index.sourceIndexComplete,
+      isPartialIndex: true,
+    };
+  }
+
   onProgress?.({
     message: index.hasFinishedMapping
       ? `Prepared ${chunks.length} code chunks`
@@ -500,7 +598,7 @@ export async function semanticSearchScripts(
   });
 
   const key = sessionKey(index, settings);
-  const session = getOrCreateSession(key);
+  const session = getOrCreateSession(key, index);
 
   // Load any persisted embeddings from disk without generating new ones
   if (settings.saveEmbeddingsToDisk) {
@@ -519,7 +617,7 @@ export async function semanticSearchScripts(
   const uniqueChunks = uniqueChunksByEmbedding(chunks);
   const embeddedUniqueCount = uniqueChunks.filter((c) => session.vectors.has(c.embeddingId)).length;
   const totalUniqueCount = uniqueChunks.length;
-  const isFullyIndexed = embeddedUniqueCount >= totalUniqueCount;
+  const isFullyIndexed = totalUniqueCount > 0 && embeddedUniqueCount >= totalUniqueCount;
 
   if (isFullyIndexed) {
     // Fully indexed — embed any remaining aliases and search
@@ -616,7 +714,7 @@ export async function semanticSearchScripts(
     chunkCount: chunks.length,
     embeddedChunks: finalEmbeddedCount,
     sourceIndexComplete,
-    isPartialIndex: finalEmbeddedCount < chunks.length || !sourceIndexComplete,
+    isPartialIndex: chunks.length === 0 || finalEmbeddedCount < chunks.length || !sourceIndexComplete,
   };
 }
 
@@ -631,6 +729,15 @@ export async function semanticIndexCodebase(
   isPartialIndex: boolean;
 }> {
   const chunks = buildChunks(index.scripts);
+  if (chunks.length === 0) {
+    return {
+      chunkCount: 0,
+      embeddedChunks: 0,
+      sourceIndexComplete: index.sourceIndexComplete,
+      isPartialIndex: true,
+    };
+  }
+
   onProgress?.({
     message: index.hasFinishedMapping
       ? `Prepared ${chunks.length} code chunks`
@@ -640,7 +747,7 @@ export async function semanticIndexCodebase(
   });
 
   const key = sessionKey(index, settings);
-  const session = getOrCreateSession(key);
+  const session = getOrCreateSession(key, index);
 
   await embedMissingChunks(session, key, chunks, settings, onProgress);
   const stats = getSemanticIndexStats(index, settings);
@@ -649,19 +756,19 @@ export async function semanticIndexCodebase(
     chunkCount: stats.chunkCount,
     embeddedChunks: stats.embeddedChunks,
     sourceIndexComplete,
-    isPartialIndex: stats.embeddedChunks < stats.chunkCount || !sourceIndexComplete,
+    isPartialIndex: stats.chunkCount === 0 || stats.embeddedChunks < stats.chunkCount || !sourceIndexComplete,
   };
 }
 
 export function clearSemanticIndexForClient(clientId: string): void {
-  for (const key of vectorSessionsByKey.keys()) {
-    if (key.startsWith(`${clientId}:`)) {
+  for (const [key, session] of vectorSessionsByKey) {
+    if (session.clientId === clientId) {
       vectorSessionsByKey.delete(key);
     }
   }
 
-  for (const key of inFlightEmbeddingsByKey.keys()) {
-    if (key.startsWith(`${clientId}:`)) {
+  for (const [key, entry] of inFlightEmbeddingsByKey) {
+    if (entry.clientId === clientId) {
       inFlightEmbeddingsByKey.delete(key);
     }
   }

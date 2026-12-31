@@ -8,6 +8,30 @@ local GetRegistrationInfo = context.GetRegistrationInfo
 local SanitizeForOutput = context.SanitizeForOutput
 local LuaEncode = context.LuaEncode
 
+local function EncodeQueryComponent(value)
+    local text = tostring(value or "")
+    local ok, encoded = pcall(function()
+        return HttpService:UrlEncode(text)
+    end)
+    if ok and type(encoded) == "string" then
+        return encoded
+    end
+    return (string.gsub(text, "([^%w%-_%.~])", function(ch)
+        return string.format("%%%02X", string.byte(ch))
+    end))
+end
+
+local function EmitWarning(message)
+    local output = if type(warn) == "function" then warn else print
+    output(message)
+end
+
+local function DecodeJsonSafe(raw)
+    return pcall(function()
+        return HttpService:JSONDecode(raw)
+    end)
+end
+
 --// Base Bridge Class \\--
 local BaseBridge = {}; do
     BaseBridge.__index = BaseBridge
@@ -136,6 +160,7 @@ local BaseBridge = {}; do
     function BaseBridge:IsAlive()
         local success, result = pcall(function()
             local response
+            local done = false
             local thread = task.spawn(function()
                 local success, data = pcall(request, {
                     Url = "http://" .. BridgeURL,
@@ -147,16 +172,21 @@ local BaseBridge = {}; do
                 else
                     self.LastProbeError = "request failed: " .. tostring(data)
                 end
+                done = true
             end)
             self.ProbeThread = thread
 
             local start = os.clock()
-            repeat task.wait(0.05) until response ~= nil or os.clock() - start > 5
+            repeat task.wait(0.05) until done or os.clock() - start > 5
             self.ProbeThread = nil
 
-            if response == nil then
+            if not done then
                 task.cancel(thread)
                 self.LastProbeError = self.LastProbeError or ("no response from http://" .. BridgeURL .. " within 5 seconds")
+                return false
+            end
+            if response == nil then
+                self.LastProbeError = self.LastProbeError or ("request returned no response from http://" .. BridgeURL)
                 return false
             end
     
@@ -182,7 +212,7 @@ end
 local WebSocketBridge = setmetatable({}, {__index = BaseBridge}); do
     WebSocketBridge.__index = WebSocketBridge
     
-    function WebSocketBridge.new()
+    function WebSocketBridge.new(onAliveOk)
         local self = setmetatable({}, WebSocketBridge)
     
         --// Yield until the server is alive with exponential backoff \\--
@@ -199,30 +229,40 @@ local WebSocketBridge = setmetatable({}, {__index = BaseBridge}); do
             task.wait(retryDelay)
             retryDelay = math.min(retryDelay * 1.5, maxRetryDelay)
         end
+        if onAliveOk then onAliveOk() end
     
         --// Connect to the server with timeout \\--
         local wsConnection = nil
+        local wsError = nil
+        local wsDone = false
         local connectionThread = task.spawn(function()
             local success, result = pcall(function()
                 return ConnectWebSocket("ws://" .. BridgeURL)
             end)
             if success then
                 wsConnection = result
+            else
+                wsError = result
             end
+            wsDone = true
         end)
         
         local connectionStart = os.clock()
-        repeat task.wait(0.05) until wsConnection ~= nil or os.clock() - connectionStart > 5
+        repeat task.wait(0.05) until wsDone or os.clock() - connectionStart > 5
         
-        if wsConnection == nil then
+        if not wsDone then
             task.cancel(connectionThread)
             error("WebSocket connection timed out after 5 seconds")
+        end
+        if wsConnection == nil then
+            error("WebSocket connection failed: " .. tostring(wsError or "connector returned nil"))
         end
         
         self.WebSocket = wsConnection
         self.Connected = true
         self.Callbacks = {}
         self.ClientId = nil
+        self.CommandThreads = {}
 
         self.AliveThread = task.spawn(function()
             local consecutiveFailures = 0
@@ -258,7 +298,11 @@ local WebSocketBridge = setmetatable({}, {__index = BaseBridge}); do
         --// On Message \\--
         -- Listeners go in before registration so a fast "registered" reply is not dropped.
         self.MessageConnection = self.WebSocket.OnMessage:Connect(function(message)
-            local data = HttpService:JSONDecode(message)
+            local decodedOk, data = DecodeJsonSafe(message)
+            if not decodedOk or typeof(data) ~= "table" then
+                EmitWarning("[roblox-mcp] ignoring malformed WebSocket message: " .. tostring(data))
+                return
+            end
 
             --// Handle registration response \\--
             if data.type == "registered" then
@@ -270,11 +314,20 @@ local WebSocketBridge = setmetatable({}, {__index = BaseBridge}); do
                 return
             end
 
-            local response = self:HandleMessage(data)
-            local socket = self.WebSocket
-            if response and socket then
-                socket:Send(HttpService:JSONEncode(response))
-            end
+            self:TrackThread(function()
+                local response = self:HandleMessage(data)
+                local socket = self.WebSocket
+                if response and socket and self.Connected then
+                    local encodeOk, encoded = pcall(function()
+                        return HttpService:JSONEncode(response)
+                    end)
+                    if encodeOk then
+                        pcall(function() socket:Send(encoded) end)
+                    else
+                        EmitWarning("[roblox-mcp] failed to encode WebSocket response: " .. tostring(encoded))
+                    end
+                end
+            end)
         end)
 
         --// On Close \\--
@@ -306,22 +359,58 @@ end
 local HTTPBridge = setmetatable({}, {__index = BaseBridge}); do
     HTTPBridge.__index = HTTPBridge
     
-    function HTTPBridge.new()
+    local function RegisterHTTPClient(self)
+        local lastRegisterWarning
+        local ok, regError = pcall(function()
+            local regResponse = request({
+                Url = "http://" .. BridgeURL .. "/register",
+                Method = "POST",
+                Headers = { ["Content-Type"] = "application/json" },
+                Body = HttpService:JSONEncode(GetRegistrationInfo()),
+            })
+            if not regResponse or regResponse.StatusCode ~= 200 then
+                lastRegisterWarning = "HTTP /register returned status " .. tostring(regResponse and regResponse.StatusCode)
+                return
+            end
+            if regResponse.Body and regResponse.Body ~= "" then
+                local decodedOk, regData = DecodeJsonSafe(regResponse.Body)
+                if decodedOk and typeof(regData) == "table" and regData.clientId ~= nil then
+                    self.ClientId = regData.clientId
+                else
+                    lastRegisterWarning = "HTTP /register returned invalid body: " .. tostring(regData)
+                end
+            end
+        end)
+        if not ok then
+            lastRegisterWarning = "HTTP /register failed: " .. tostring(regError)
+        end
+        if lastRegisterWarning and self.LastRegisterError ~= lastRegisterWarning then
+            self.LastRegisterError = lastRegisterWarning
+            EmitWarning("[roblox-mcp] " .. lastRegisterWarning)
+        elseif self.ClientId then
+            self.LastRegisterError = nil
+        end
+        return self.ClientId ~= nil
+    end
+
+    function HTTPBridge.new(skipAliveCheck)
         local self = setmetatable({}, HTTPBridge)
     
         --// Yield until the server is alive with exponential backoff \\--
-        local retryDelay = 0.5
-        local maxRetryDelay = 5
-        local maxAttempts = 10
-        local attempts = 0
-        
-        while not self:IsAlive() do
-            attempts += 1
-            if attempts >= maxAttempts then
-                error("Failed to reach the MCP server at " .. BridgeURL .. " after " .. maxAttempts .. " attempts: " .. tostring(self.LastProbeError or "unknown error"))
+        if not skipAliveCheck then
+            local retryDelay = 0.5
+            local maxRetryDelay = 5
+            local maxAttempts = 10
+            local attempts = 0
+            
+            while not self:IsAlive() do
+                attempts += 1
+                if attempts >= maxAttempts then
+                    error("Failed to reach the MCP server at " .. BridgeURL .. " after " .. maxAttempts .. " attempts: " .. tostring(self.LastProbeError or "unknown error"))
+                end
+                task.wait(retryDelay)
+                retryDelay = math.min(retryDelay * 1.5, maxRetryDelay)
             end
-            task.wait(retryDelay)
-            retryDelay = math.min(retryDelay * 1.5, maxRetryDelay)
         end
     
         self.Connected = true
@@ -331,29 +420,23 @@ local HTTPBridge = setmetatable({}, {__index = BaseBridge}); do
         self.CommandThreads = {}
 
         --// Register with the server \\--
-        pcall(function()
-            local regResponse = request({
-                Url = "http://" .. BridgeURL .. "/register",
-                Method = "POST",
-                Headers = { ["Content-Type"] = "application/json" },
-                Body = HttpService:JSONEncode(GetRegistrationInfo()),
-            })
-            if regResponse.StatusCode == 200 and regResponse.Body then
-                local regData = HttpService:JSONDecode(regResponse.Body)
-                self.ClientId = regData.clientId
-            end
-        end)
+        RegisterHTTPClient(self)
+        local nextRegisterRetryAt = os.clock() + 1
     
         --// Start polling thread \\--
         self.PollThread = task.spawn(function()
             local consecutiveFailures = 0
             
             while self.Connected do
+                if not self.ClientId and os.clock() >= nextRegisterRetryAt then
+                    RegisterHTTPClient(self)
+                    nextRegisterRetryAt = os.clock() + 1
+                end
                 local gotCommands = false
                 local success, pollError = pcall(function()
                     local pollUrl = "http://" .. BridgeURL .. "/poll"
                     if self.ClientId then
-                        pollUrl = pollUrl .. "?clientId=" .. self.ClientId
+                        pollUrl = pollUrl .. "?clientId=" .. EncodeQueryComponent(self.ClientId)
                     end
                     local response = request({
                         Url = pollUrl,
@@ -375,11 +458,15 @@ local HTTPBridge = setmetatable({}, {__index = BaseBridge}); do
     
                     --// Handle response \\--
                     if response.Body and response.Body ~= "" then
-                        local data = HttpService:JSONDecode(response.Body)
+                        local decodedOk, data = DecodeJsonSafe(response.Body)
+                        if not decodedOk or typeof(data) ~= "table" then
+                            EmitWarning("[roblox-mcp] ignoring malformed HTTP poll body: " .. tostring(data))
+                            return
+                        end
                         local commands = {}
-                        if typeof(data) == "table" and data.type == nil and #data > 0 then
+                        if data.type == nil and #data > 0 then
                             commands = data
-                        elseif typeof(data) == "table" and data.type ~= nil then
+                        elseif data.type ~= nil then
                             commands = { data }
                         end
 
@@ -434,16 +521,24 @@ end
 --// Create Bridge \\--
 local function CreateBridge()
     if WebSocketAvailable then
+        local reachedServer = false
         local success, bridge = pcall(function()
-            return WebSocketBridge.new()
+            return WebSocketBridge.new(function()
+                reachedServer = true
+            end)
         end)
         
         if success then
             return bridge
         end
+        if not reachedServer then
+            error(bridge, 0)
+        end
+        EmitWarning("[roblox-mcp] WebSocket failed, falling back to HTTP polling: " .. tostring(bridge))
+        return HTTPBridge.new(true)
     end
 
-    return HTTPBridge.new()
+    return HTTPBridge.new(false)
 end
 
 return {

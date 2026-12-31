@@ -1,8 +1,10 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { IncomingMessage, ServerResponse } from "http";
 import type { WebSocket } from "ws";
+import { BRIDGE_AUTH_TOKEN, BRIDGE_HOST, isLoopbackHost } from "../config.js";
 import {
   HTTP_METHODS,
   type HttpMethod,
@@ -140,8 +142,120 @@ export function loadRoutes(): Promise<void> {
   return loadPromise;
 }
 
+const BRIDGE_PROTECTED_ROUTES = new Set([
+  "/register",
+  "/poll",
+  "/respond",
+  "/script-sources",
+  "/script-source-cache",
+  "/place-snapshot",
+  "/mcp-relay",
+  "/api/status",
+  "/api/scripts",
+  "/api/scripts/search",
+  "/api/scripts/source",
+  "/api/scripts/export",
+]);
+
+function constantTimeTokenMatch(received: string, expected: string): boolean {
+  const expectedBuf = Buffer.from(expected, "utf8");
+  const receivedBuf = Buffer.from(received, "utf8");
+  return (
+    expectedBuf.length === receivedBuf.length &&
+    crypto.timingSafeEqual(expectedBuf, receivedBuf)
+  );
+}
+
+function extractBridgeToken(req: IncomingMessage, url: URL): string | null {
+  const authHeader = req.headers.authorization;
+  if (typeof authHeader === "string" && /^Bearer\s+/i.test(authHeader)) {
+    const token = authHeader.replace(/^Bearer\s+/i, "").trim();
+    if (token) return token;
+  }
+  const headerToken = req.headers["x-mcp-token"];
+  if (typeof headerToken === "string" && headerToken.trim()) {
+    return headerToken.trim();
+  }
+  const queryToken = url.searchParams.get("token");
+  if (queryToken && queryToken.trim()) {
+    return queryToken.trim();
+  }
+  return null;
+}
+
+function isCrossOriginBrowserRequest(req: IncomingMessage): boolean {
+  const fetchSite = req.headers["sec-fetch-site"];
+  if (typeof fetchSite === "string" && fetchSite !== "same-origin" && fetchSite !== "none") {
+    return true;
+  }
+  const origin = req.headers.origin;
+  if (typeof origin !== "string" || !origin) return false;
+  const host = req.headers.host;
+  if (!host) return true;
+  try {
+    const parsed = new URL(origin);
+    return (
+      (parsed.protocol !== "http:" && parsed.protocol !== "https:") ||
+      parsed.host !== host
+    );
+  } catch {
+    return true;
+  }
+}
+
+function checkBridgeAccess(
+  req: IncomingMessage,
+  url: URL,
+  forceAuthCheck = false
+): { ok: true } | { ok: false; status: number; error: string } {
+  if (!forceAuthCheck && !BRIDGE_PROTECTED_ROUTES.has(url.pathname)) {
+    return { ok: true };
+  }
+
+  if (isCrossOriginBrowserRequest(req)) {
+    return { ok: false, status: 403, error: "Cross-origin request rejected." };
+  }
+
+  const requiresToken =
+    !isLoopbackHost(BRIDGE_HOST) || !isLoopbackHost(req.socket?.remoteAddress);
+  if (requiresToken) {
+    if (!BRIDGE_AUTH_TOKEN) {
+      return {
+        ok: false,
+        status: 403,
+        error: "MCP_AUTH_TOKEN is required for non-loopback bridge access.",
+      };
+    }
+    const provided = extractBridgeToken(req, url);
+    if (!provided || !constantTimeTokenMatch(provided, BRIDGE_AUTH_TOKEN)) {
+      return { ok: false, status: 403, error: "Invalid or missing bridge auth token." };
+    }
+  }
+
+  return { ok: true };
+}
+
+export function isAuthorizedWsUpgrade(
+  req: IncomingMessage
+): { ok: true } | { ok: false; status: number; error: string } {
+  let url: URL;
+  try {
+    url = new URL(req.url || "/", "http://localhost");
+  } catch {
+    return { ok: false, status: 400, error: "Bad Request" };
+  }
+  return checkBridgeAccess(req, url, true);
+}
+
 export async function dispatchHttp(req: IncomingMessage, res: ServerResponse): Promise<void> {
-  const url = new URL(req.url || "/", `http://localhost`);
+  let url: URL;
+  try {
+    url = new URL(req.url || "/", "http://localhost");
+  } catch {
+    res.writeHead(400, { "Content-Type": "text/plain; charset=utf-8" });
+    res.end("Bad Request");
+    return;
+  }
 
   if (
     requiresLocalAdmin(req, url.pathname) &&
@@ -152,8 +266,20 @@ export async function dispatchHttp(req: IncomingMessage, res: ServerResponse): P
     return;
   }
 
+  const bridgeAccess = checkBridgeAccess(req, url);
+  if (!bridgeAccess.ok) {
+    res.writeHead(bridgeAccess.status, {
+      "Content-Type": "application/json",
+      "Cache-Control": "no-store",
+    });
+    res.end(JSON.stringify({ error: bridgeAccess.error }));
+    return;
+  }
+
+  const allowedMethods: HttpMethod[] = [];
   for (const route of httpRoutes) {
-    if (route.path === url.pathname && route.method === req.method) {
+    if (route.path !== url.pathname) continue;
+    if (route.method === req.method) {
       try {
         await route.handler(req, res, url);
       } catch (err) {
@@ -165,15 +291,51 @@ export async function dispatchHttp(req: IncomingMessage, res: ServerResponse): P
       }
       return;
     }
+    if (!allowedMethods.includes(route.method)) allowedMethods.push(route.method);
   }
 
-  res.writeHead(200);
-  res.end("MCP Server Running");
+  if (allowedMethods.length > 0) {
+    res.writeHead(405, {
+      Allow: allowedMethods.join(", "),
+      "Content-Type": "application/json",
+    });
+    res.end(JSON.stringify({ error: "Method not allowed" }));
+    return;
+  }
+
+  if (url.pathname === "/health") {
+    if (req.method === "GET" || req.method === "HEAD") {
+      res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+      res.end(req.method === "HEAD" ? undefined : JSON.stringify({ ok: true }));
+      return;
+    }
+    res.writeHead(405, {
+      Allow: "GET, HEAD",
+      "Content-Type": "application/json",
+    });
+    res.end(JSON.stringify({ error: "Method not allowed" }));
+    return;
+  }
+
+  if (url.pathname.startsWith("/api/")) {
+    res.writeHead(404, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ error: "Not found" }));
+    return;
+  }
+
+  res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
+  res.end("Not found");
 }
 
 export function dispatchWs(ws: WebSocket, req: IncomingMessage): void {
-  const urlPath = req.url || "/";
-  const match = wsRoutes.find((r) => r.path === urlPath);
+  let pathname: string;
+  try {
+    pathname = new URL(req.url || "/", "http://localhost").pathname;
+  } catch {
+    ws.close(1008, "Bad Request");
+    return;
+  }
+  const match = wsRoutes.find((r) => r.path === pathname);
   if (match) {
     match.handler(ws, req);
     return;

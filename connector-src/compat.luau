@@ -84,7 +84,8 @@ function Compat.new(runtime)
     function api.SetThreadIdentity(identity)
         if not setIdentity then return false end
         local ok = pcall(setIdentity, identity or 8)
-        if not ok then info.available.setthreadidentity = false end
+        -- Reflect last call health without permanently latching out recovery after transient errors.
+        info.available.setthreadidentity = ok
         -- Keep the executor's existing permissions when an optional identity setter is unavailable.
         return ok
     end
@@ -92,7 +93,10 @@ function Compat.new(runtime)
     function api.CloneReference(instance)
         if cloneReference then
             local ok, reference = pcall(cloneReference, instance)
-            if ok and reference ~= nil then return reference end
+            if ok and reference ~= nil then
+                info.available.cloneref = true
+                return reference
+            end
             info.available.cloneref = false
         end
         return instance
@@ -101,7 +105,10 @@ function Compat.new(runtime)
     function api.GetNilInstances()
         if nilInstances then
             local ok, instances = pcall(nilInstances)
-            if ok and type(instances) == "table" then return instances end
+            if ok and type(instances) == "table" then
+                info.available.getnilinstances = true
+                return instances
+            end
             info.available.getnilinstances = false
         end
         return {}

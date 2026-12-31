@@ -26,6 +26,17 @@ import {
   recordWin,
 } from "../decompile/cache.js";
 
+export type DecompilerOutputKind = "ir" | "cfg" | "ast" | "debug";
+
+export interface DecompileProviderOutputs {
+  resultCode?: string;
+  irOutput?: string;
+  cfg?: unknown;
+  ast?: unknown;
+  debug?: unknown;
+  timingStatistics?: string;
+}
+
 export interface DecompileInput {
   bytecodeBase64: string;
   builtinAvailable?: boolean;
@@ -34,13 +45,16 @@ export interface DecompileInput {
   clientId?: string;
   requestedProvider?: string;
   disabledProviders?: unknown[];
+  outputs?: DecompilerOutputKind[];
   useDiskCache?: boolean;
+  signal?: AbortSignal;
 }
 
 export interface DecompileResult {
   ok: boolean;
   source?: string;
   providerId?: DecompilerProviderId;
+  outputs?: DecompileProviderOutputs;
   attempts: string[];
   attemptedProviders: DecompilerProviderId[];
   error?: string;
@@ -50,18 +64,25 @@ export interface DecompileResult {
 interface ProviderRunResult {
   ok: boolean;
   result?: string;
+  outputs?: DecompileProviderOutputs;
   error?: string;
   statusCode?: number;
+  retryAfterMs?: number;
+  connectionRefused?: boolean;
   timedOut?: boolean;
+  aborted?: boolean;
   latencyMs: number;
 }
 
 const ENDPOINT_BRIDGE_HOST_TOKEN = "{{BridgeHost}}";
 const MAX_ERROR_BODY_CHARS = 600;
-const LUA_EXPERT_MIN_INTERVAL_MS = 120;
+const LUA_EXPERT_MIN_INTERVAL_MS = 150;
+const ORACLE_MIN_INTERVAL_MS = 0;
 const LOAD_IDLE_RESET_MS = 5000;
 let luaExpertLastCallAt = 0;
 let luaExpertQueue: Promise<void> = Promise.resolve();
+let oracleLastCallAt = 0;
+let oracleQueue: Promise<void> = Promise.resolve();
 
 interface ProviderLoadState {
   active: number;
@@ -72,6 +93,7 @@ interface ProviderLoadState {
 const providerLoadById = new Map<DecompilerProviderId, ProviderLoadState>();
 
 function providerDisplayName(id: DecompilerProviderId, provider: DecompilerProviderSettings): string {
+  if (id === "sunberry") return "Sunberry";
   if (id === "luaexpert") return "lua.expert";
   if (id === "shiny") return provider.options.mode === "hosted" ? "Shiny hosted" : "Shiny";
   if (id === "oracle") return "Oracle";
@@ -169,26 +191,181 @@ function bufferToArrayBuffer(buffer: Buffer): ArrayBuffer {
   return bytes.buffer;
 }
 
-function delay(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+function delay(ms: number, signal?: AbortSignal): Promise<void> {
+  if (ms <= 0 || signal?.aborted) return Promise.resolve();
+  return new Promise((resolve) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
 }
 
-async function withLuaExpertRateLimit<T>(run: () => Promise<T>): Promise<T> {
-  const previous = luaExpertQueue;
-  let release: () => void = () => undefined;
-  luaExpertQueue = new Promise<void>((resolve) => {
-    release = resolve;
-  });
+function waitForQueueTurn(previous: Promise<void>, signal?: AbortSignal, deadline?: number): Promise<"ready" | "aborted" | "deadline"> {
+  if (signal?.aborted) return Promise.resolve("aborted");
+  if (deadline !== undefined && Date.now() >= deadline) return Promise.resolve("deadline");
 
-  await previous;
+  return new Promise((resolve) => {
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const finish = (state: "ready" | "aborted" | "deadline") => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+      resolve(state);
+    };
+    const onAbort = () => finish("aborted");
+    signal?.addEventListener("abort", onAbort, { once: true });
+    if (deadline !== undefined) {
+      timer = setTimeout(() => finish("deadline"), Math.max(0, deadline - Date.now()));
+    }
+    previous.then(() => finish("ready"), () => finish("ready"));
+  });
+}
+
+async function runInSerialQueue(
+  queueRef: {
+    get(): Promise<void>;
+    set(next: Promise<void>): void;
+    getLastCallAt(): number;
+    setLastCallAt(ts: number): void;
+  },
+  minIntervalMs: number,
+  run: (remainingMs: number) => Promise<ProviderRunResult>,
+  timeoutMs: number,
+  signal?: AbortSignal,
+  deadline?: number
+): Promise<ProviderRunResult> {
+  const effectiveDeadline = deadline ?? Date.now() + timeoutMs;
+  const previous = queueRef.get();
+  let release: () => void = () => undefined;
+  queueRef.set(new Promise<void>((resolve) => {
+    release = resolve;
+  }));
+
+  const turn = await waitForQueueTurn(previous, signal, effectiveDeadline);
+  if (turn !== "ready") {
+    previous.finally(release);
+    return turn === "aborted"
+      ? { ok: false, error: "Request aborted.", aborted: true, latencyMs: 0 }
+      : { ok: false, error: "Overall decompile deadline reached while queued.", timedOut: true, latencyMs: 0 };
+  }
+
+  let didFetch = false;
   try {
-    const waitMs = Math.max(0, LUA_EXPERT_MIN_INTERVAL_MS - (Date.now() - luaExpertLastCallAt));
-    if (waitMs > 0) await delay(waitMs);
-    return await run();
+    if (signal?.aborted) {
+      return { ok: false, error: "Request aborted.", aborted: true, latencyMs: 0 };
+    }
+    const waitMs = Math.max(0, minIntervalMs - (Date.now() - queueRef.getLastCallAt()));
+    if (waitMs > 0) {
+      if (Date.now() + waitMs >= effectiveDeadline) {
+        return { ok: false, error: "Overall decompile deadline reached while queued.", timedOut: true, latencyMs: 0 };
+      }
+      await delay(waitMs, signal);
+    }
+    if (signal?.aborted) {
+      return { ok: false, error: "Request aborted.", aborted: true, latencyMs: 0 };
+    }
+    const remainingMs = Math.min(timeoutMs, effectiveDeadline - Date.now());
+    if (remainingMs <= 0) {
+      return { ok: false, error: "Overall decompile deadline reached while queued.", timedOut: true, latencyMs: 0 };
+    }
+    didFetch = true;
+    return await run(remainingMs);
   } finally {
-    luaExpertLastCallAt = Date.now();
+    if (didFetch) queueRef.setLastCallAt(Date.now());
     release();
   }
+}
+
+const luaExpertQueueRef = {
+  get: () => luaExpertQueue,
+  set: (next: Promise<void>) => { luaExpertQueue = next; },
+  getLastCallAt: () => luaExpertLastCallAt,
+  setLastCallAt: (ts: number) => { luaExpertLastCallAt = ts; },
+};
+
+const oracleQueueRef = {
+  get: () => oracleQueue,
+  set: (next: Promise<void>) => { oracleQueue = next; },
+  getLastCallAt: () => oracleLastCallAt,
+  setLastCallAt: (ts: number) => { oracleLastCallAt = ts; },
+};
+
+function parseRetryAfterMs(headerValue: string | null): number | undefined {
+  if (!headerValue) return undefined;
+  const trimmed = headerValue.trim();
+  if (!trimmed) return undefined;
+  if (/^\d+(?:\.\d+)?$/.test(trimmed)) {
+    const seconds = Number(trimmed);
+    if (Number.isFinite(seconds) && seconds >= 0) {
+      return Math.min(600_000, Math.round(seconds * 1000));
+    }
+  }
+  const dateMs = Date.parse(trimmed);
+  if (Number.isFinite(dateMs)) {
+    return Math.min(600_000, Math.max(0, dateMs - Date.now()));
+  }
+  return undefined;
+}
+
+function isConnectionRefusedError(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const err = error as { code?: unknown; message?: unknown; cause?: unknown };
+  if (err.code === "ECONNREFUSED") return true;
+  if (typeof err.message === "string" && err.message.includes("ECONNREFUSED")) return true;
+  const cause = err.cause;
+  if (cause && typeof cause === "object") {
+    const c = cause as { code?: unknown; errors?: unknown };
+    if (c.code === "ECONNREFUSED") return true;
+    if (Array.isArray(c.errors)) {
+      return c.errors.some(
+        (inner) => inner && typeof inner === "object" && (inner as { code?: unknown }).code === "ECONNREFUSED"
+      );
+    }
+  }
+  return false;
+}
+
+export function normalizeFissionEndpoint(endpoint: string): string {
+  const resolved = resolveProviderEndpoint(endpoint);
+  try {
+    const url = new URL(resolved);
+    if (url.pathname.replace(/\/+$/, "") === "/luau/decompile") {
+      url.pathname = "/decompile";
+    }
+    return url.toString().replace(/\/+$/, "");
+  } catch {
+    return resolved.replace(/\/luau\/decompile\/?$/i, "/decompile");
+  }
+}
+
+export function stripFissionCommentBlocks(source: string): string {
+  // Strip Fission file header comment block and per-function Function Information blocks
+  // only when they appear as standalone Luau long comments, leaving code and user comments intact.
+  const withoutHeader = source.replace(
+    /^--\[\[[ \t]*\r?\n[ \t]*Decompiled with the Fission decompiler[^\n]*\r?\n[\s\S]*?\r?\n[ \t]*\]\][ \t]*\r?\n?/,
+    ""
+  );
+  return withoutHeader.replace(
+    /^[ \t]*--\[\[[ \t]*\r?\n[ \t]*Fission ~~ Function Information:[\s\S]*?\r?\n[ \t]*\]\][ \t]*\r?\n?/gm,
+    ""
+  );
+}
+
+async function withLuaExpertRateLimit(
+  run: (remainingMs: number) => Promise<ProviderRunResult>,
+  timeoutMs: number,
+  signal?: AbortSignal,
+  deadline?: number
+): Promise<ProviderRunResult> {
+  return runInSerialQueue(luaExpertQueueRef, LUA_EXPERT_MIN_INTERVAL_MS, run, timeoutMs, signal, deadline);
 }
 
 function withQuery(endpoint: string, params: Record<string, string | number | null | undefined>): string {
@@ -212,11 +389,26 @@ function withQuery(endpoint: string, params: Record<string, string | number | nu
 async function fetchText(
   url: string,
   init: Omit<RequestInit, "signal">,
-  timeoutMs: number
+  timeoutMs: number,
+  externalSignal?: AbortSignal
 ): Promise<ProviderRunResult> {
+  if (externalSignal?.aborted) {
+    return {
+      ok: false,
+      error: "Request aborted.",
+      aborted: true,
+      latencyMs: 0,
+    };
+  }
   const startedAt = Date.now();
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  let timedOutByTimer = false;
+  const onExternalAbort = () => controller.abort();
+  externalSignal?.addEventListener("abort", onExternalAbort, { once: true });
+  const timer = setTimeout(() => {
+    timedOutByTimer = true;
+    controller.abort();
+  }, Math.max(1, timeoutMs));
 
   try {
     const response = await fetch(url, { ...init, signal: controller.signal });
@@ -227,6 +419,7 @@ async function fetchText(
         ok: false,
         error: `HTTP ${response.status}: ${truncateErrorBody(body)}`,
         statusCode: response.status,
+        retryAfterMs: parseRetryAfterMs(response.headers.get("retry-after")),
         latencyMs,
       };
     }
@@ -239,44 +432,203 @@ async function fetchText(
     };
   } catch (error) {
     const latencyMs = Date.now() - startedAt;
-    const timedOut = error instanceof Error && error.name === "AbortError";
+    const aborted = Boolean(externalSignal?.aborted);
+    const timedOut = !aborted && timedOutByTimer && error instanceof Error && error.name === "AbortError";
+    const connectionRefused = !aborted && !timedOut && isConnectionRefusedError(error);
     return {
       ok: false,
-      error: timedOut
-        ? `Timed out after ${Math.round(timeoutMs / 100) / 10}s.`
-        : error instanceof Error
-          ? error.message
-          : String(error),
+      error: aborted
+        ? "Request aborted."
+        : timedOut
+          ? `Timed out after ${Math.round(timeoutMs / 100) / 10}s.`
+          : error instanceof Error
+            ? error.message
+            : String(error),
       timedOut,
+      aborted,
+      connectionRefused,
       latencyMs,
     };
   } finally {
     clearTimeout(timer);
+    externalSignal?.removeEventListener("abort", onExternalAbort);
   }
 }
 
 async function runLuaExpert(
   provider: DecompilerProviderSettings,
   bytecodeBase64: string,
-  timeoutMs: number
+  timeoutMs: number,
+  signal?: AbortSignal,
+  deadline?: number
 ): Promise<ProviderRunResult> {
-  return withLuaExpertRateLimit(() =>
-    fetchText(
-      resolveProviderEndpoint(provider.endpoint),
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ script: bytecodeBase64 }),
-      },
-      timeoutMs
-    )
+  const rawOpts = provider.options ?? {};
+  const nested =
+    rawOpts.decompilerOptions &&
+    typeof rawOpts.decompilerOptions === "object" &&
+    !Array.isArray(rawOpts.decompilerOptions)
+      ? (rawOpts.decompilerOptions as Record<string, unknown>)
+      : rawOpts;
+  const decompilerOptions: Record<string, unknown> = {
+    emitTypeAnnotations: true,
+    ...nested,
+  };
+  return withLuaExpertRateLimit(
+    (remainingMs) =>
+      fetchText(
+        resolveProviderEndpoint(provider.endpoint),
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ script: bytecodeBase64, decompilerOptions }),
+        },
+        remainingMs,
+        signal
+      ),
+    timeoutMs,
+    signal,
+    deadline
   );
+}
+
+async function runFission(
+  provider: DecompilerProviderSettings,
+  bytecodeBase64: string,
+  timeoutMs: number,
+  outputs?: DecompilerOutputKind[],
+  signal?: AbortSignal
+): Promise<ProviderRunResult> {
+  const mode = provider.options.mode === "vanilla" ? "vanilla" : "roblox";
+  const payload: Record<string, unknown> = {
+    mode,
+    bytecode: bytecodeBase64,
+    timeout: Math.max(1, Math.ceil(timeoutMs / 1000)),
+  };
+  if (outputs && outputs.length > 0) {
+    payload.outputs = outputs;
+  }
+
+  const response = await fetchText(
+    normalizeFissionEndpoint(provider.endpoint),
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    },
+    timeoutMs,
+    signal
+  );
+  if (!response.ok || typeof response.result !== "string") return response;
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(response.result);
+  } catch {
+    return {
+      ...response,
+      ok: false,
+      result: undefined,
+      error: "Fission returned invalid JSON.",
+    };
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return {
+      ...response,
+      ok: false,
+      result: undefined,
+      error: "Fission returned an unexpected response payload.",
+    };
+  }
+
+  const body = parsed as Record<string, unknown>;
+  if (body.ok === false) {
+    return {
+      ...response,
+      ok: false,
+      result: undefined,
+      error: typeof body.error === "string" && body.error ? body.error : "Fission decompilation failed.",
+    };
+  }
+
+  const result = body.result && typeof body.result === "object" && !Array.isArray(body.result)
+    ? (body.result as Record<string, unknown>)
+    : undefined;
+  const rawOutput = typeof result?.decompilationOutput === "string" ? result.decompilationOutput : undefined;
+  const resultCode = typeof result?.resultCode === "string" ? result.resultCode : undefined;
+  if (rawOutput === undefined) {
+    return {
+      ...response,
+      ok: false,
+      result: undefined,
+      error: `Fission response did not contain result.decompilationOutput${resultCode ? ` (resultCode: ${resultCode})` : ""}.`,
+    };
+  }
+  if (resultCode && resultCode !== "Success" && rawOutput === "") {
+    return {
+      ...response,
+      ok: false,
+      result: undefined,
+      error: `Fission failed with resultCode: ${resultCode}.`,
+    };
+  }
+
+  const stripBanners = provider.options.stripFissionBanners !== false;
+  const source = stripBanners ? stripFissionCommentBlocks(rawOutput) : rawOutput;
+
+  const extraOutputs: DecompileProviderOutputs = {};
+  if (resultCode) extraOutputs.resultCode = resultCode;
+  if (typeof result?.irOutput === "string" && result.irOutput !== "") extraOutputs.irOutput = result.irOutput;
+  if (typeof result?.timingStatistics === "string" && result.timingStatistics !== "") {
+    extraOutputs.timingStatistics = result.timingStatistics;
+  }
+  if (result?.cfg !== undefined && result.cfg !== "") extraOutputs.cfg = result.cfg;
+  if (result?.ast !== undefined && result.ast !== "") extraOutputs.ast = result.ast;
+  if (result?.debug !== undefined && result.debug !== "") extraOutputs.debug = result.debug;
+
+  return {
+    ...response,
+    result: source,
+    ...(Object.keys(extraOutputs).length > 0 ? { outputs: extraOutputs } : {}),
+  };
+}
+
+async function runSunberry(
+  provider: DecompilerProviderSettings,
+  bytecodeBase64: string,
+  timeoutMs: number,
+  signal?: AbortSignal
+): Promise<ProviderRunResult> {
+  const core = provider.options.core === "old" ? "old" : "next";
+  const url = withQuery(resolveProviderEndpoint(provider.endpoint), { core });
+  const response = await fetchText(
+    url,
+    {
+      method: "POST",
+      headers: { "Content-Type": "text/plain" },
+      body: bytecodeBase64,
+    },
+    timeoutMs,
+    signal
+  );
+  if (!response.ok || typeof response.result !== "string") return response;
+  // Sunberry returns HTTP 200 with a "-- sunberry: can't read bytecode: ..." comment on invalid bytecode.
+  if (/^\s*--\s*sunberry:\s*can't read bytecode:/i.test(response.result)) {
+    return {
+      ...response,
+      ok: false,
+      result: undefined,
+      statusCode: 400,
+      error: response.result.trim(),
+    };
+  }
+  return response;
 }
 
 async function runPlainBase64(
   provider: DecompilerProviderSettings,
   bytecodeBase64: string,
-  timeoutMs: number
+  timeoutMs: number,
+  signal?: AbortSignal
 ): Promise<ProviderRunResult> {
   return fetchText(
     resolveProviderEndpoint(provider.endpoint),
@@ -285,14 +637,16 @@ async function runPlainBase64(
       headers: { "Content-Type": "text/plain" },
       body: bytecodeBase64,
     },
-    timeoutMs
+    timeoutMs,
+    signal
   );
 }
 
 async function runPlainBytecode(
   provider: DecompilerProviderSettings,
   bytecode: Buffer,
-  timeoutMs: number
+  timeoutMs: number,
+  signal?: AbortSignal
 ): Promise<ProviderRunResult> {
   return fetchText(
     resolveProviderEndpoint(provider.endpoint),
@@ -301,14 +655,17 @@ async function runPlainBytecode(
       headers: { "Content-Type": "text/plain" },
       body: bufferToArrayBuffer(bytecode),
     },
-    timeoutMs
+    timeoutMs,
+    signal
   );
 }
 
 async function runOracle(
   provider: DecompilerProviderSettings,
   bytecodeBase64: string,
-  timeoutMs: number
+  timeoutMs: number,
+  signal?: AbortSignal,
+  deadline?: number
 ): Promise<ProviderRunResult> {
   if (!provider.apiKey) {
     return {
@@ -319,21 +676,32 @@ async function runOracle(
   }
 
   const url = withQuery(resolveProviderEndpoint(provider.endpoint), {
-    key: provider.apiKey,
     version: provider.version,
   });
 
-  return fetchText(
-    url,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        script: bytecodeBase64,
-        decompilerOptions: provider.options,
-      }),
-    },
-    timeoutMs
+  return runInSerialQueue(
+    oracleQueueRef,
+    ORACLE_MIN_INTERVAL_MS,
+    (remainingMs) =>
+      fetchText(
+        url,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${provider.apiKey}`,
+          },
+          body: JSON.stringify({
+            script: bytecodeBase64,
+            decompilerOptions: provider.options,
+          }),
+        },
+        remainingMs,
+        signal
+      ),
+    timeoutMs,
+    signal,
+    deadline
   );
 }
 
@@ -466,7 +834,8 @@ async function runCustom(
   provider: DecompilerProviderSettings,
   bytecode: Buffer,
   bytecodeBase64: string,
-  timeoutMs: number
+  timeoutMs: number,
+  signal?: AbortSignal
 ): Promise<ProviderRunResult> {
   let effectiveProvider = provider;
   try {
@@ -535,7 +904,8 @@ async function runCustom(
   const result = await fetchText(
     resolveProviderEndpoint(effectiveProvider.endpoint),
     { method: "POST", headers, body },
-    timeoutMs
+    timeoutMs,
+    signal
   );
   if (!result.ok || typeof result.result !== "string") return result;
 
@@ -573,7 +943,10 @@ async function runProvider(options: {
   bytecodeBase64: string;
   builtinSource?: string;
   builtinLatencyMs?: number;
+  outputs?: DecompilerOutputKind[];
   timeoutMs: number;
+  signal?: AbortSignal;
+  deadline?: number;
 }): Promise<ProviderRunResult> {
   const startedAt = Date.now();
 
@@ -592,24 +965,54 @@ async function runProvider(options: {
     };
   }
 
-  if (options.id === "luaexpert") {
-    return runLuaExpert(options.provider, options.bytecodeBase64, options.timeoutMs);
+  if (options.id === "sunberry") {
+    return runSunberry(
+      options.provider,
+      options.bytecodeBase64,
+      options.timeoutMs,
+      options.signal
+    );
   }
-  if (options.id === "shiny" || options.id === "fission") {
-    return runPlainBase64(options.provider, options.bytecodeBase64, options.timeoutMs);
+  if (options.id === "luaexpert") {
+    return runLuaExpert(
+      options.provider,
+      options.bytecodeBase64,
+      options.timeoutMs,
+      options.signal,
+      options.deadline
+    );
+  }
+  if (options.id === "fission") {
+    return runFission(
+      options.provider,
+      options.bytecodeBase64,
+      options.timeoutMs,
+      options.outputs,
+      options.signal
+    );
+  }
+  if (options.id === "shiny") {
+    return runPlainBase64(options.provider, options.bytecodeBase64, options.timeoutMs, options.signal);
   }
   if (options.id === "konstant") {
-    return runPlainBytecode(options.provider, options.bytecode, options.timeoutMs);
+    return runPlainBytecode(options.provider, options.bytecode, options.timeoutMs, options.signal);
   }
   if (options.id === "oracle") {
-    return runOracle(options.provider, options.bytecodeBase64, options.timeoutMs);
+    return runOracle(
+      options.provider,
+      options.bytecodeBase64,
+      options.timeoutMs,
+      options.signal,
+      options.deadline
+    );
   }
   if (isCustomDecompilerProviderId(options.id)) {
     return runCustom(
       options.provider,
       options.bytecode,
       options.bytecodeBase64,
-      options.timeoutMs
+      options.timeoutMs,
+      options.signal
     );
   }
 
@@ -675,9 +1078,24 @@ export async function decompileBytecode(
   const resolved = resolveDecompilerProviders(settings, input);
   const attempts: string[] = [...resolved.skippedAttempts];
   const attemptedProviders: DecompilerProviderId[] = [];
-  const deadline = Date.now() + (runtime.overallTimeoutMs || 12000);
+  const baseOverallTimeoutMs = runtime.overallTimeoutMs || 12000;
+  const oracleExplicitOrSole =
+    input.requestedProvider === "oracle" ||
+    (resolved.orderedProviders.length === 1 && resolved.orderedProviders[0] === "oracle");
+  const oracleTimeoutMs = runtime.providerTimeoutsMs?.oracle ?? DEFAULT_PROVIDER_TIMEOUTS_MS.oracle;
+  const deadline = Date.now() + (oracleExplicitOrSole ? Math.max(baseOverallTimeoutMs, oracleTimeoutMs) : baseOverallTimeoutMs);
 
-  const useDiskCache = input.useDiskCache === true;
+  if (input.signal?.aborted) {
+    return {
+      ok: false,
+      attempts: ["Request aborted."],
+      attemptedProviders: [],
+      error: "Request aborted.",
+    };
+  }
+
+  const wantsExtraOutputs = Boolean(input.outputs && input.outputs.length > 0);
+  const useDiskCache = input.useDiskCache === true && !wantsExtraOutputs;
   const diskHash = useDiskCache ? hashBytecode(bytecode) : undefined;
   const cachedEntry = diskHash ? getCached(diskHash) : null;
   const hasHigherPriorityCandidate = resolved.orderedProviders.some((id) => id !== "builtin");
@@ -705,6 +1123,10 @@ export async function decompileBytecode(
   }
 
   for (const id of resolved.orderedProviders) {
+    if (input.signal?.aborted) {
+      attempts.push("Request aborted.");
+      break;
+    }
     const provider = settings.providers[id];
     if (!provider?.enabled) continue;
 
@@ -752,7 +1174,10 @@ export async function decompileBytecode(
         bytecodeBase64: input.bytecodeBase64,
         builtinSource: input.builtinSource,
         builtinLatencyMs: input.builtinLatencyMs,
+        outputs: input.outputs,
         timeoutMs: providerTimeoutMs,
+        signal: input.signal,
+        deadline,
       });
     } finally {
       finishProviderAttempt();
@@ -783,9 +1208,15 @@ export async function decompileBytecode(
         ok: true,
         providerId: id,
         source,
+        ...(result.outputs ? { outputs: result.outputs } : {}),
         attempts,
         attemptedProviders,
       };
+    }
+
+    if (result.aborted || input.signal?.aborted) {
+      attempts.push(`[${id}] Request aborted.`);
+      break;
     }
 
     const error = result.error || "Provider returned no source.";
@@ -795,10 +1226,21 @@ export async function decompileBytecode(
       runtime,
       statusCode: result.statusCode,
       timedOut: result.timedOut,
+      retryAfterMs: result.retryAfterMs,
+      connectionRefused: result.connectionRefused,
       latencyMs: result.latencyMs,
       clientId: input.clientId,
     });
     attempts.push(`[${id}] ${error}`);
+  }
+
+  if (input.signal?.aborted) {
+    return {
+      ok: false,
+      attempts,
+      attemptedProviders,
+      error: "Request aborted.",
+    };
   }
 
   if (useDiskCache && cachedEntry) {

@@ -69,7 +69,7 @@ export function putCached(hash: string, entry: CacheEntry): void {
   const fp = entryPath(hash);
   try {
     fs.mkdirSync(path.dirname(fp), { recursive: true });
-    const tmp = `${fp}.${process.pid}.${Date.now()}.tmp`;
+    const tmp = `${fp}.${process.pid}.${crypto.randomUUID()}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(entry), "utf8");
     fs.renameSync(tmp, fp);
   } catch (e) {

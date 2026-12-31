@@ -11,11 +11,11 @@ export function GET(_req: IncomingMessage, res: ServerResponse, url: URL): void 
 
   const job = getProgressJob(id);
   if (!job) {
-    res.writeHead(404, { "Content-Type": "application/json" });
-    res.end(JSON.stringify({ error: "Unknown job id." }));
+    res.writeHead(404, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+    res.end(JSON.stringify({ error: "Unknown or expired job id.", expired: true }));
     return;
   }
 
-  res.writeHead(200, { "Content-Type": "application/json" });
+  res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
   res.end(JSON.stringify(job));
 }

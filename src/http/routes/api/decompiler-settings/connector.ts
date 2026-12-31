@@ -9,10 +9,14 @@ import {
 } from "./setup.js";
 
 export async function GET(req: IncomingMessage, res: ServerResponse): Promise<void> {
-  const settings = await loadDecompilerSettings();
-  if (isLocalDecompilerSetupRequest(req)) {
-    await ensureConfiguredLocalDecompilerProvidersRunning(settings);
+  if (!isLocalDecompilerSetupRequest(req)) {
+    res.writeHead(403, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+    res.end(JSON.stringify({ error: "Decompiler connector settings are only available from localhost." }));
+    return;
   }
+
+  const settings = await loadDecompilerSettings();
+  await ensureConfiguredLocalDecompilerProvidersRunning(settings);
 
   res.writeHead(200, {
     "Content-Type": "application/json",

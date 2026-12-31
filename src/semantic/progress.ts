@@ -17,10 +17,14 @@ export interface ProgressJob {
 
 const jobs: Map<string, ProgressJob> = new Map();
 const JOB_TTL_MS = 15 * 60 * 1000;
+const RUNNING_JOB_TTL_MS = 2 * 60 * 60 * 1000;
 
 function pruneJobs(): void {
-  const cutoff = Date.now() - JOB_TTL_MS;
+  const now = Date.now();
+  const completedCutoff = now - JOB_TTL_MS;
+  const runningCutoff = now - RUNNING_JOB_TTL_MS;
   for (const [id, job] of jobs) {
+    const cutoff = job.status === "running" ? runningCutoff : completedCutoff;
     if (job.updatedAt < cutoff) jobs.delete(id);
   }
 }

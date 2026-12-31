@@ -23,23 +23,26 @@ return function(context, Bridge)
             return { status = "compile-error", error = "loadstring is unavailable on this executor" }
         end
 
+        -- Note: BaseBridge does not currently implement PushEvent; keep optional hook guarded via helper.
+        local function pushHotReloadEvent(payload)
+            if type(Bridge.PushEvent) == "function" then
+                pcall(Bridge.PushEvent, Bridge, "hot-reload-applied", payload)
+            end
+        end
+
         local chunk, err = loadStringFn(source, "@" .. label)
         if not chunk then
-            if type(Bridge.PushEvent) == "function" then
-                Bridge:PushEvent("hot-reload-applied", { label = label, ok = false, error = err })
-            end
+            pushHotReloadEvent({ label = label, ok = false, error = err })
             return { status = "compile-error", error = err }
         end
 
         local ok, runErr = pcall(chunk)
-        if type(Bridge.PushEvent) == "function" then
-            Bridge:PushEvent("hot-reload-applied", {
-                label = label,
-                ok = ok,
-                error = ok and nil or tostring(runErr),
-                stateKey = stateKey,
-            })
-        end
+        pushHotReloadEvent({
+            label = label,
+            ok = ok,
+            error = ok and nil or tostring(runErr),
+            stateKey = stateKey,
+        })
 
         if not ok then
             return { status = "runtime-error", error = tostring(runErr) }

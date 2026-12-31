@@ -9,7 +9,7 @@ let clients = [];
 let toolCallCount = 0;
 let currentRelays = 0;
 let currentConnected = false;
-let semanticSearchEnabled = true;
+let semanticSearchEnabled = false;
 let settingsProvider = 'openai';
 let decompilerSettings = null;
 let decompilerRuntimeAdvancedOpen = false;
@@ -108,6 +108,8 @@ const toolPanelOutput = $('toolPanelOutput');
 const toolOutputBody = $('toolOutputBody');
 const semanticIndexBtn = $('semanticIndexBtn');
 const semanticIndexStatus = $('semanticIndexStatus');
+const startSyncBtn = $('startSyncBtn');
+const serverOfflineBadge = $('serverOfflineBadge');
 const scriptsFileMenu = $('scriptsFileMenu');
 const scriptsCodeMenuBtn = $('scriptsCodeMenuBtn');
 const scriptsCodeMenu = $('scriptsCodeMenu');
@@ -248,7 +250,7 @@ function endpointDisplayForProvider(id, provider, endpoint) {
 }
 
 function fissionLocalEndpoint() {
-    return 'http://localhost:3001/luau/decompile';
+    return 'http://localhost:3001/decompile';
 }
 
 function setShinyMode(provider, mode, preserveCustomEndpoint = false) {
@@ -274,12 +276,19 @@ if (scriptsCodeView) scriptsCodeView.addEventListener('scroll', updateCodeOverfl
 window.addEventListener('resize', updateCodeOverflowHint);
 
 let semanticIndexJobId = null;
+let semanticIndexJobClientId = null;
+let semanticIndexPollToken = 0;
+let semanticIndexLastNotice = null;
+let syncStartInFlight = false;
+let statusPollInFlight = false;
+let statusOffline = false;
+let scriptsFingerprint = '';
 
 /* ── Helpers ──────────────────────────────────────────────── */
-function getInitials(name) { return name.slice(0, 2).toUpperCase(); }
+function getInitials(name) { return String(name || '').slice(0, 2).toUpperCase(); }
 
 function escapeHtml(str) {
-    if (!str) return '';
+    if (str === null || str === undefined || str === '') return '';
     const map = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#039;' };
     return String(str).replace(/[&<>"']/g, m => map[m]);
 }
@@ -297,12 +306,22 @@ function formatTimeFull(date) {
 }
 
 function avatarHtml(userId, name, size) {
-    const sz = size || 28;
-    if (userId && userId > 0) {
-        return `<img src="/api/avatar?userId=${userId}" onerror="this.parentNode.textContent='${getInitials(name)}'" style="width:${sz}px;height:${sz}px;object-fit:cover;">`;
+    const sz = Math.max(8, Math.floor(Number(size) || 28));
+    const initials = escapeHtml(getInitials(name));
+    const numericUserId = Number(userId);
+    if (Number.isSafeInteger(numericUserId) && numericUserId > 0) {
+        return `<img src="/api/avatar?userId=${encodeURIComponent(String(numericUserId))}" data-fallback-initials="${initials}" style="width:${sz}px;height:${sz}px;object-fit:cover;">`;
     }
-    return getInitials(name);
+    return initials;
 }
+
+document.addEventListener('error', (e) => {
+    const target = e.target;
+    if (target instanceof HTMLImageElement && target.dataset.fallbackInitials !== undefined) {
+        const parent = target.parentNode;
+        if (parent) parent.textContent = target.dataset.fallbackInitials;
+    }
+}, true);
 
 function transportClass(t) { return t === 'ws' ? 'transport-ws' : 'transport-http'; }
 
@@ -418,13 +437,13 @@ function renderDropdownClients(filter) {
     }
     clientDropdownList.innerHTML = filtered.map(c => {
         const active = c.clientId === selectedClientId ? ' active' : '';
-        return `<div class="client-dropdown-item${active}" data-cid="${c.clientId}">
+        return `<div class="client-dropdown-item${active}" data-cid="${escapeHtml(c.clientId)}">
             <div class="client-dropdown-item-avatar">${avatarHtml(c.userId, c.username)}</div>
             <div class="client-dropdown-item-info">
-                <div class="client-dropdown-item-name">${c.username}</div>
-                <div class="client-dropdown-item-place">${c.placeName}</div>
+                <div class="client-dropdown-item-name">${escapeHtml(c.username)}</div>
+                <div class="client-dropdown-item-place">${escapeHtml(c.placeName)}</div>
             </div>
-            <span class="client-dropdown-item-transport ${transportClass(c.transport)}">${c.transport}</span>
+            <span class="client-dropdown-item-transport ${transportClass(c.transport)}">${escapeHtml(c.transport)}</span>
         </div>`;
     }).join('');
 
@@ -451,10 +470,10 @@ function renderNoClientList(filter) {
         return;
     }
     noClientList.innerHTML = filtered.map(c => {
-        return `<div class="no-client-item" data-cid="${c.clientId}">
+        return `<div class="no-client-item" data-cid="${escapeHtml(c.clientId)}">
             <div class="no-client-item-avatar">${avatarHtml(c.userId, c.username, 32)}</div>
-            <span class="no-client-item-name">${c.username}</span>
-            <span class="no-client-item-transport ${transportClass(c.transport)}">${c.transport}</span>
+            <span class="no-client-item-name">${escapeHtml(c.username)}</span>
+            <span class="no-client-item-transport ${transportClass(c.transport)}">${escapeHtml(c.transport)}</span>
         </div>`;
     }).join('');
 
@@ -501,23 +520,78 @@ function updateOverview() {
 
     $('tileTransport').textContent = c.transport === 'ws' ? 'WebSocket' : 'HTTP Polling';
 
+    const VALID_SYNC_STATES = new Set(['disabled', 'syncing', 'empty', 'complete', 'incomplete', 'error']);
     const sync = c.scriptSync || { mappedSources: 0, sourcesToMap: 0, hasFinishedMapping: false };
-    const mapped = Number(sync.mappedSources) || 0;
-    const total = Number(sync.sourcesToMap) || 0;
+    const mappingDisabled = sync.mappingDisabled === true;
+    const mapped = Math.max(0, Number(sync.mappedSources) || 0);
+    const total = Math.max(0, Number(sync.sourcesToMap) || 0);
+    const skipped = Math.max(0, Number(sync.skippedSources) || 0);
     const sourceGap = Math.max(0, Number(sync.sourceGap) || 0);
-    const syncDone = sync.hasFinishedMapping === true;
-    const hasCompleteSourceSync = sync.sourceIndexComplete === true;
+    const syncDone = sync.hasFinishedMapping === true && !mappingDisabled;
+    const hasCompleteSourceSync = sync.sourceIndexComplete === true && !mappingDisabled;
+    let syncState = VALID_SYNC_STATES.has(sync.syncState) ? sync.syncState : null;
+    if (!syncState) {
+        if (mappingDisabled) {
+            syncState = 'disabled';
+        } else if (syncDone && total === 0 && mapped === 0) {
+            syncState = 'empty';
+        } else if (syncDone && (sourceGap > 0 || skipped > 0 || !hasCompleteSourceSync)) {
+            syncState = 'incomplete';
+        } else if (syncDone) {
+            syncState = 'complete';
+        } else {
+            syncState = 'syncing';
+        }
+    }
+
     const ssv = $('scriptsSyncCount'); if (ssv) ssv.textContent = `${mapped}/${total}`;
     
-    // Update Sync Progress
-    const syncPerc = total > 0 ? Math.round((mapped / total) * 100) : 0;
+    // Floor below 100% until sync is complete
+    const syncPerc = total > 0
+        ? (syncDone && mapped >= total ? 100 : Math.min(99, Math.floor((mapped / total) * 100)))
+        : 0;
     const spv = $('scriptsSyncPerc'); if (spv) spv.textContent = `${syncPerc}%`;
     const spf = $('syncProgressFill'); if (spf) spf.style.width = `${syncPerc}%`;
 
     const sss = $('scriptsSyncStatus');
     if (sss) {
-        sss.textContent = syncDone ? (sourceGap > 0 ? 'Synced (source gaps)' : 'Synced') : 'Syncing';
-        sss.className = 'scripts-sync-badge' + (syncDone ? ' scripts-sync-badge--synced' : '');
+        if (statusOffline) {
+            sss.textContent = 'Offline';
+            sss.className = 'scripts-sync-badge scripts-sync-badge--error';
+        } else if (syncState === 'disabled') {
+            sss.textContent = 'Not started';
+            sss.className = 'scripts-sync-badge scripts-sync-badge--disabled';
+        } else if (syncState === 'empty') {
+            sss.textContent = 'No scripts found';
+            sss.className = 'scripts-sync-badge scripts-sync-badge--empty';
+        } else if (syncState === 'error') {
+            sss.textContent = 'Sync error';
+            sss.className = 'scripts-sync-badge scripts-sync-badge--error';
+        } else if (syncState === 'incomplete') {
+            sss.textContent = sourceGap > 0
+                ? `Synced (${sourceGap} ${sourceGap === 1 ? 'gap' : 'gaps'})`
+                : 'Synced (incomplete)';
+            sss.className = 'scripts-sync-badge scripts-sync-badge--partial';
+        } else if (syncState === 'complete') {
+            sss.textContent = 'Synced';
+            sss.className = 'scripts-sync-badge scripts-sync-badge--synced';
+        } else {
+            sss.textContent = 'Syncing';
+            sss.className = 'scripts-sync-badge scripts-sync-badge--syncing';
+        }
+    }
+
+    if (startSyncBtn) {
+        const canOfferSync = !statusOffline && (syncState === 'disabled' || syncState === 'empty' || syncState === 'error' || syncState === 'incomplete');
+        startSyncBtn.style.display = canOfferSync ? '' : 'none';
+        startSyncBtn.disabled = syncStartInFlight || !canOfferSync;
+        if (syncStartInFlight) {
+            startSyncBtn.textContent = 'Starting…';
+        } else if (syncState === 'error' || syncState === 'incomplete') {
+            startSyncBtn.textContent = 'Retry Sync';
+        } else {
+            startSyncBtn.textContent = 'Start Sync';
+        }
     }
 
     const oss = $('overviewScriptsSynced');
@@ -533,19 +607,32 @@ function updateOverview() {
     }
 
     const semantic = c.semanticIndex || { embeddedChunks: 0, chunkCount: 0 };
-    const embeddedChunks = Number(semantic.embeddedChunks) || 0;
-    const chunkCount = Number(semantic.chunkCount) || 0;
+    const embeddedChunks = Math.max(0, Number(semantic.embeddedChunks) || 0);
+    const chunkCount = Math.max(0, Number(semantic.chunkCount) || 0);
     const isFullyIndexed = chunkCount > 0 && embeddedChunks >= chunkCount;
     const scv = $('scriptsChunkCount'); if (scv) scv.textContent = `${embeddedChunks}/${chunkCount}`;
     
-    // Update Index Progress
-    const indexPerc = chunkCount > 0 ? Math.round((embeddedChunks / chunkCount) * 100) : 0;
+    // Floor below 100% until all chunks are embedded
+    const indexPerc = chunkCount > 0
+        ? (isFullyIndexed ? 100 : Math.min(99, Math.floor((embeddedChunks / chunkCount) * 100)))
+        : 0;
     const ipv = $('scriptsIndexPerc'); if (ipv) ipv.textContent = `${indexPerc}%`;
     const ipf = $('indexProgressFill'); if (ipf) ipf.style.width = `${indexPerc}%`;
 
-    if (!semanticIndexJobId && semanticIndexStatus) {
-        if (mapped === 0) {
-            semanticIndexStatus.textContent = 'Waiting for scripts';
+    const hasActiveJobForClient = !!semanticIndexJobId && semanticIndexJobClientId === selectedClientId;
+    if (!hasActiveJobForClient && semanticIndexStatus) {
+        if (semanticIndexLastNotice && semanticIndexLastNotice.clientId === selectedClientId) {
+            semanticIndexStatus.textContent = semanticIndexLastNotice.text;
+        } else if (syncState === 'disabled') {
+            semanticIndexStatus.textContent = 'Sync scripts first';
+        } else if (syncState === 'error') {
+            semanticIndexStatus.textContent = 'Script sync failed';
+        } else if (syncState === 'empty') {
+            semanticIndexStatus.textContent = 'No scripts to index';
+        } else if (mapped === 0) {
+            semanticIndexStatus.textContent = syncState === 'incomplete'
+                ? 'No scripts uploaded'
+                : 'Syncing scripts…';
         } else if (isFullyIndexed && hasCompleteSourceSync) {
             semanticIndexStatus.textContent = 'Codebase fully indexed';
         } else if (isFullyIndexed && syncDone && sourceGap > 0) {
@@ -557,7 +644,12 @@ function updateOverview() {
         }
     }
     if (semanticIndexBtn) {
-        semanticIndexBtn.disabled = mapped === 0 || !!semanticIndexJobId || (isFullyIndexed && syncDone);
+        semanticIndexBtn.disabled =
+            statusOffline ||
+            mapped === 0 ||
+            syncState === 'disabled' ||
+            !!semanticIndexJobId ||
+            (isFullyIndexed && syncDone);
     }
 }
 
@@ -572,13 +664,13 @@ function renderOverviewClients() {
         return;
     }
     el.innerHTML = clients.map(c => {
-        return `<div class="section-client" data-cid="${c.clientId}">
+        return `<div class="section-client" data-cid="${escapeHtml(c.clientId)}">
             <div class="section-client-avatar">${avatarHtml(c.userId, c.username, 32)}</div>
             <div class="section-client-info">
-                <div class="section-client-name">${c.username}</div>
-                <div class="section-client-meta">${c.placeName} · ${c.clientId.slice(0, 8)}…</div>
+                <div class="section-client-name">${escapeHtml(c.username)}</div>
+                <div class="section-client-meta">${escapeHtml(c.placeName)} · ${escapeHtml(String(c.clientId || '').slice(0, 8))}…</div>
             </div>
-            <span class="section-client-transport ${transportClass(c.transport)}">${c.transport}</span>
+            <span class="section-client-transport ${transportClass(c.transport)}">${escapeHtml(c.transport)}</span>
         </div>`;
     }).join('');
 
@@ -716,15 +808,18 @@ function selectTool(toolKey) {
     } else {
         $('toolParamsBody').innerHTML = def.fields.map(f => {
             let input;
+            const key = escapeHtml(f.key);
+            const placeholder = escapeHtml(f.placeholder || '');
+            const defVal = escapeHtml(f.default || '');
             if (f.type === 'textarea') {
-                input = `<textarea id="tf_${f.key}" placeholder="${f.placeholder || ''}">${f.default || ''}</textarea>`;
+                input = `<textarea id="tf_${key}" placeholder="${placeholder}">${defVal}</textarea>`;
             } else if (f.type === 'select') {
-                const opts = f.options.map(([v, l]) => `<option value="${v}"${v === f.default ? ' selected' : ''}>${l}</option>`).join('');
-                input = `<select id="tf_${f.key}">${opts}</select>`;
+                const opts = f.options.map(([v, l]) => `<option value="${escapeHtml(v)}"${v === f.default ? ' selected' : ''}>${escapeHtml(l)}</option>`).join('');
+                input = `<select id="tf_${key}">${opts}</select>`;
             } else {
-                input = `<input type="text" id="tf_${f.key}" placeholder="${f.placeholder || ''}" value="${f.default || ''}">`;
+                input = `<input type="text" id="tf_${key}" placeholder="${placeholder}" value="${defVal}">`;
             }
-            return `<tr><td>${f.label}</td><td>${input}</td></tr>`;
+            return `<tr><td>${escapeHtml(f.label)}</td><td>${input}</td></tr>`;
         }).join('');
     }
 }
@@ -785,38 +880,79 @@ async function pollToolProgress(jobId, def) {
 
         const progressText = formatProgress(job);
         $('toolOutputBody').textContent = progressText;
-        toolRunBtn.innerHTML = '<span>' + progressText.split('\n')[0] + '</span> <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="spin"><circle cx="12" cy="12" r="10" stroke-dasharray="50" stroke-dashoffset="20"/></svg>';
+        toolRunBtn.innerHTML = '<span>' + escapeHtml(progressText.split('\n')[0]) + '</span> <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="spin"><circle cx="12" cy="12" r="10" stroke-dasharray="50" stroke-dashoffset="20"/></svg>';
         await sleep(750);
     }
 }
 
-async function pollOverviewIndexProgress(jobId) {
+async function pollOverviewIndexProgress(jobId, ownerClientId, pollToken) {
     semanticIndexJobId = jobId;
+    semanticIndexJobClientId = ownerClientId;
     if (semanticIndexBtn) semanticIndexBtn.disabled = true;
 
-    while (true) {
+    while (pollToken === semanticIndexPollToken && selectedClientId === ownerClientId) {
         const res = await dashboardApiFetch('/api/tool-progress?id=' + encodeURIComponent(jobId));
         const job = await res.json();
-        if (!res.ok || job.error && !job.status) {
+        if (pollToken !== semanticIndexPollToken || selectedClientId !== ownerClientId) return;
+        if (!res.ok || (job.error && !job.status)) {
             throw new Error(job.error || 'Progress lookup failed');
         }
 
         if (job.status === 'done') {
-            semanticIndexStatus.textContent = job.result || 'Index ready';
+            const text = job.result || 'Index ready';
+            semanticIndexLastNotice = { clientId: ownerClientId, text, isError: false };
+            semanticIndexStatus.textContent = text;
             semanticIndexJobId = null;
+            semanticIndexJobClientId = null;
             updateStatus();
             return;
         }
 
         if (job.status === 'error') {
-            semanticIndexStatus.textContent = 'Error: ' + (job.error || job.message || 'Failed');
+            const text = 'Error: ' + (job.error || job.message || 'Failed');
+            semanticIndexLastNotice = { clientId: ownerClientId, text, isError: true };
+            semanticIndexStatus.textContent = text;
             semanticIndexJobId = null;
+            semanticIndexJobClientId = null;
             updateOverview();
             return;
         }
 
         semanticIndexStatus.textContent = formatProgress(job).replace('\n', ' · ');
         await sleep(750);
+    }
+}
+
+async function triggerStartSync() {
+    if (!selectedClientId || syncStartInFlight) return;
+    const ownerClientId = selectedClientId;
+    syncStartInFlight = true;
+    if (startSyncBtn) {
+        startSyncBtn.disabled = true;
+        startSyncBtn.textContent = 'Starting…';
+    }
+
+    try {
+        const res = await dashboardApiFetch('/api/tool', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                type: 'start-script-mapping',
+                clientId: ownerClientId,
+            }),
+        });
+        const data = await res.json();
+        if (data.error) throw new Error(data.error);
+        showToast('Script sync requested', 'success');
+        if (selectedClientId === ownerClientId) {
+            semanticIndexLastNotice = null;
+            await updateStatus();
+        }
+    } catch (e) {
+        showToast('Failed to start sync: ' + (e.message || e), 'error');
+    } finally {
+        syncStartInFlight = false;
+        if (selectedClientId === ownerClientId) updateOverview();
     }
 }
 
@@ -827,6 +963,10 @@ async function triggerSemanticIndex() {
         return;
     }
     if (!selectedClientId || semanticIndexJobId) return;
+    const ownerClientId = selectedClientId;
+    const pollToken = ++semanticIndexPollToken;
+    semanticIndexJobClientId = ownerClientId;
+    semanticIndexLastNotice = null;
     semanticIndexStatus.textContent = 'Starting...';
     semanticIndexBtn.disabled = true;
 
@@ -836,21 +976,30 @@ async function triggerSemanticIndex() {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
                 type: 'semantic-search',
-                clientId: selectedClientId,
+                clientId: ownerClientId,
                 query: 'codebase overview',
                 limit: 1,
                 indexOnly: true,
             }),
         });
         const data = await res.json();
+        if (pollToken !== semanticIndexPollToken || selectedClientId !== ownerClientId) return;
         if (data.error) throw new Error(data.error);
         if (!data.jobId) throw new Error('No progress job returned');
-        await pollOverviewIndexProgress(data.jobId);
+        await pollOverviewIndexProgress(data.jobId, ownerClientId, pollToken);
     } catch (e) {
-        semanticIndexStatus.textContent = 'Error: ' + (e.message || e);
+        if (pollToken !== semanticIndexPollToken || selectedClientId !== ownerClientId) return;
+        const text = 'Error: ' + (e.message || e);
+        semanticIndexLastNotice = { clientId: ownerClientId, text, isError: true };
+        semanticIndexStatus.textContent = text;
         semanticIndexJobId = null;
+        semanticIndexJobClientId = null;
         updateOverview();
     }
+}
+
+if (startSyncBtn) {
+    startSyncBtn.addEventListener('click', () => triggerStartSync());
 }
 
 if (semanticIndexBtn) {
@@ -939,8 +1088,8 @@ function renderServerLogs(entries) {
         const lvlClass = e.level === 'error' ? 'logs-type-error' : e.level === 'warn' ? 'logs-type-event' : 'logs-type-info';
         const rowClass = e.level === 'error' ? ' logs-row--error' : '';
         return `<div class="logs-row${rowClass}" style="grid-template-columns:160px 80px 1fr">
-            <div class="logs-col logs-col--time">${time}</div>
-            <div class="logs-col logs-col--type"><span class="${lvlClass}">${e.level}</span></div>
+            <div class="logs-col logs-col--time">${escapeHtml(time)}</div>
+            <div class="logs-col logs-col--type"><span class="${lvlClass}">${escapeHtml(e.level)}</span></div>
             <div class="logs-col logs-col--message">${escapeHtml(e.message)}</div>
         </div>`;
     }).join('');
@@ -994,12 +1143,18 @@ function updateScriptsExportButton() {
 
 function resetScriptsState() {
     scriptsData = [];
+    scriptsFingerprint = '';
     scriptsSearchQuery = '';
     scriptsSearchRequestId += 1;
     if (scriptsSearchTimer) {
         clearTimeout(scriptsSearchTimer);
         scriptsSearchTimer = null;
     }
+    semanticIndexPollToken += 1;
+    semanticIndexJobId = null;
+    semanticIndexJobClientId = null;
+    semanticIndexLastNotice = null;
+    syncStartInFlight = false;
     scriptsBrowsePath = [];
     scriptsViewingFile = null;
     scriptsViewingFileHasEmbeddings = false;
@@ -1021,6 +1176,7 @@ function resetScriptsState() {
     const codeMode = $('scriptsCodeMode');
     if (fileMode) fileMode.style.display = '';
     if (codeMode) codeMode.style.display = 'none';
+    if (startSyncBtn) startSyncBtn.style.display = 'none';
     updateScriptsExportButton();
 }
 
@@ -1086,16 +1242,32 @@ async function exportScripts() {
 
 if (scriptsExportBtn) scriptsExportBtn.addEventListener('click', exportScripts);
 
+function computeScriptsFingerprint(list) {
+    return list
+        .map(s => `${s.debugId || ''}:${s.lines || 0}:${s.bytes || 0}:${s.hasEmbeddings ? 1 : 0}`)
+        .join('|');
+}
+
 async function fetchScripts() {
     if (!selectedClientId) return;
+    const requestedClientId = selectedClientId;
     try {
-        const res = await dashboardApiFetch(`/api/scripts?clientId=${selectedClientId}`);
+        const res = await dashboardApiFetch(`/api/scripts?clientId=${encodeURIComponent(requestedClientId)}`);
         const data = await res.json();
+        if (selectedClientId !== requestedClientId) return;
         const newScripts = Array.isArray(data) ? data : (data.scripts || []);
-        
-        // Update and re-render if count changed or if currently viewing the empty state
-        if (newScripts.length !== scriptsData.length || (newScripts.length > 0 && $('scriptsFileList').querySelector('.logs-empty'))) {
+        const nextFingerprint = computeScriptsFingerprint(newScripts);
+        const listEl = $('scriptsFileList');
+        const showingEmpty = !!(listEl && listEl.querySelector('.logs-empty'));
+
+        if (nextFingerprint !== scriptsFingerprint || (newScripts.length > 0 && showingEmpty)) {
             scriptsData = newScripts;
+            scriptsFingerprint = nextFingerprint;
+            if (scriptsViewingFile) {
+                const current = scriptsData.find(s => s.debugId === scriptsViewingFile);
+                scriptsViewingFileHasEmbeddings = current ? !!current.hasEmbeddings : false;
+                updateCodeMenuReindex();
+            }
             if (scriptsSearchQuery) {
                 renderScriptsSearchResults();
             } else {
@@ -1799,12 +1971,17 @@ scriptsCodeSaveBtn.addEventListener('click', async () => {
             showToast('Source saved', 'success');
             $('scriptsCodeInfo').textContent =
                 data.lines + ' lines (' + source.split('\n').filter(l => l.trim()).length + ' loc) · ' + formatBytes(data.bytes);
-            // Update the script in scriptsData so hasEmbeddings stays in sync
+            // Clear stale embedding status locally after editing source
             const script = scriptsData.find(s => s.debugId === scriptsViewingFile);
             if (script) {
                 script.lines = data.lines;
                 script.bytes = data.bytes;
+                script.hasEmbeddings = false;
             }
+            scriptsViewingFileHasEmbeddings = false;
+            scriptsFingerprint = computeScriptsFingerprint(scriptsData);
+            updateCodeMenuReindex();
+            updateStatus();
         } else {
             showToast(data.error || 'Failed to save', 'error');
         }
@@ -1820,7 +1997,7 @@ function updateCodeMenuReindex() {
     const item = scriptsCodeMenu.querySelector('[data-action="reindex"]');
     if (item) {
         item.style.display = '';
-        item.textContent = scriptsViewingFileHasEmbeddings ? 'Re-index' : 'Index';
+        item.textContent = scriptsViewingFileHasEmbeddings ? 'Index Missing Chunks (All)' : 'Index Game';
     }
 }
 
@@ -1890,12 +2067,12 @@ function showFileContextMenu(btn) {
     const debugId = row.dataset.debugId;
     activeFileMenuDebugId = debugId;
 
-    // Always show re-index, but change label based on index status
+    // Reflect whole-game indexing behavior honestly until single-script re-index exists
     const script = scriptsData.find(s => s.debugId === debugId);
     const reindexItem = scriptsFileMenu.querySelector('[data-action="reindex"]');
     if (reindexItem) {
         reindexItem.style.display = '';
-        reindexItem.textContent = (script && script.hasEmbeddings) ? 'Re-index' : 'Index';
+        reindexItem.textContent = (script && script.hasEmbeddings) ? 'Index Missing Chunks (All)' : 'Index Game';
     }
 
     // Close code menu if open
@@ -2122,6 +2299,8 @@ function updateSemanticSearchVisibility() {
         if (semanticIndexBtn) semanticIndexBtn.disabled = true;
         if (semanticIndexStatus) semanticIndexStatus.textContent = 'Disabled';
         if (activeTool === 'semantic-search') selectTool('script-grep');
+    } else if (dashboardMode === 'client' && selectedClientId) {
+        updateOverview();
     }
 
     updateProviderUI();
@@ -3503,6 +3682,15 @@ async function deleteEmbeddingCache() {
     try {
         const res = await dashboardApiFetch('/api/semantic-settings', { method:'DELETE' });
         if (res.ok) {
+            semanticIndexLastNotice = null;
+            for (const script of scriptsData) script.hasEmbeddings = false;
+            scriptsViewingFileHasEmbeddings = false;
+            scriptsFingerprint = computeScriptsFingerprint(scriptsData);
+            updateCodeMenuReindex();
+            if (dashboardMode === 'client' && selectedClientId) {
+                updateOverview();
+            }
+            updateStatus();
             showToast('Embedding cache cleared', 'success');
         } else {
             const data = await res.json();
@@ -3539,9 +3727,16 @@ $('settingsTestBtn').addEventListener('click', async () => {
 
 /* ── Polling ─────────────────────────────────────────────── */
 async function updateStatus() {
+    if (statusPollInFlight) return;
+    statusPollInFlight = true;
     try {
         const res = await dashboardApiFetch('/api/status');
+        if (!res.ok) {
+            throw new Error(`Status HTTP ${res.status}`);
+        }
         const data = await res.json();
+        statusOffline = false;
+        if (serverOfflineBadge) serverOfflineBadge.style.display = 'none';
         clients = data.clients || [];
         currentRelays = data.relayClients || 0;
         currentConnected = !!data.connected;
@@ -3570,7 +3765,26 @@ async function updateStatus() {
         } else if (dashboardMode === 'client' && selectedClientId) {
             updateOverview();
         }
-    } catch (e) {}
+    } catch (e) {
+        statusOffline = true;
+        currentConnected = false;
+        if (serverOfflineBadge) serverOfflineBadge.style.display = '';
+        const cb = $('connBadge');
+        if (cb) {
+            cb.textContent = 'Offline';
+            cb.className = 'status-tile-badge';
+        }
+        const ss = $('serverStatStatus');
+        if (ss) {
+            ss.textContent = 'Offline';
+            ss.className = 'server-stat-value';
+        }
+        if (dashboardMode === 'client' && selectedClientId) {
+            updateOverview();
+        }
+    } finally {
+        statusPollInFlight = false;
+    }
 }
 
 setInterval(updateStatus, 2000);

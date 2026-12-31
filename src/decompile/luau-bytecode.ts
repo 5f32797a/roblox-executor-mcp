@@ -26,6 +26,14 @@ const CONST_TABLE = 5;
 const CONST_CLOSURE = 6;
 const CONST_VECTOR = 7;
 
+// Ops that carry an AUX word (simplification covering common Luau ops).
+const AUX_OPS = new Set([
+  "LOADKX", "GETGLOBAL", "SETGLOBAL", "GETIMPORT", "GETTABLEKS", "SETTABLEKS", "NAMECALL",
+  "JUMPIFEQ", "JUMPIFLE", "JUMPIFLT", "JUMPIFNOTEQ", "JUMPIFNOTLE", "JUMPIFNOTLT",
+  "NEWTABLE", "SETLIST", "FORGLOOP", "FORGPREP_NEXT", "FORGPREP_INEXT", "FASTCALL2",
+  "FASTCALL2K", "FASTCALL3", "JUMPXEQKNIL", "JUMPXEQKB", "JUMPXEQKN", "JUMPXEQKS",
+]);
+
 class Reader {
   pos = 0;
   constructor(public buf: Buffer) {}
@@ -140,15 +148,7 @@ export function parseBytecode(buf: Buffer): ParsedBytecode {
       const op = raw & 0xff;
       const opcode = LUAU_OPCODES[op] ?? `UNKNOWN_${op}`;
       const entry: { opcode: string; raw: number; aux?: number } = { opcode, raw };
-      // Ops that have an AUX word: LOADKX, NAMECALL, GETIMPORT (sometimes), NEWTABLE, NEWCLOSURE w/captures, JUMPIFEQ family, FASTCALL2K, FASTCALL3, FORGLOOP, FORGPREP_NEXT/INEXT, JUMPXEQKNIL/B/N/S, SETLIST
-      // Quick lookup of AUX-bearing ops (simplification — covers common ones):
-      const auxOps = new Set([
-        "LOADKX","GETGLOBAL","SETGLOBAL","GETIMPORT","GETTABLEKS","SETTABLEKS","NAMECALL",
-        "JUMPIFEQ","JUMPIFLE","JUMPIFLT","JUMPIFNOTEQ","JUMPIFNOTLE","JUMPIFNOTLT",
-        "NEWTABLE","SETLIST","FORGLOOP","FORGPREP_NEXT","FORGPREP_INEXT","FASTCALL2",
-        "FASTCALL2K","FASTCALL3","JUMPXEQKNIL","JUMPXEQKB","JUMPXEQKN","JUMPXEQKS",
-      ]);
-      if (auxOps.has(opcode) && i + 1 < sizecode) {
+      if (AUX_OPS.has(opcode) && i + 1 < sizecode) {
         entry.aux = r.u32();
         i++;
       }
@@ -222,7 +222,7 @@ export function parseBytecode(buf: Buffer): ParsedBytecode {
     let lineinfo: number[] | undefined;
     if (hasLineInfo) {
       const lineGapLog2 = r.u8();
-      const intervals = ((sizecode - 1) >>> lineGapLog2) + 1;
+      const intervals = sizecode > 0 ? ((sizecode - 1) >>> lineGapLog2) + 1 : 0;
       const lineinfoBytes = sizecode;
       const absLineBytes = intervals * 4;
       r.bytes(lineinfoBytes); // skip — rough, not parsing line deltas
@@ -272,7 +272,11 @@ export function disassemble(parsed: ParsedBytecode, protoIndex?: number): string
         const kid = (ins.raw >>> 16) & 0xffff;
         const k = p.constants[kid];
         if (k?.tag === "import") extra = `  ; ${k.value}`;
-      } else if ((ins.opcode === "LOADK" || ins.opcode === "GETGLOBAL" || ins.opcode === "SETGLOBAL") && b !== undefined) {
+      } else if (ins.opcode === "LOADK") {
+        const d = (ins.raw >>> 16) & 0xffff;
+        const k = p.constants[d];
+        if (k) extra = `  ; ${k.tag}=${JSON.stringify(k.value)?.slice(0, 60)}`;
+      } else if ((ins.opcode === "GETGLOBAL" || ins.opcode === "SETGLOBAL") && b !== undefined) {
         const k = p.constants[b];
         if (k) extra = `  ; ${k.tag}=${JSON.stringify(k.value)?.slice(0, 60)}`;
       } else if ((ins.opcode === "GETTABLEKS" || ins.opcode === "SETTABLEKS" || ins.opcode === "NAMECALL") && ins.aux !== undefined) {

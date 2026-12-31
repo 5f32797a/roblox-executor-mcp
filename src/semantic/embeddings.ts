@@ -6,6 +6,8 @@ import {
   validateSemanticSettings,
 } from "./settings.js";
 
+export const EMBEDDING_REQUEST_TIMEOUT_MS = 30_000;
+
 export class EmbeddingProviderError extends Error {
   constructor(message: string) {
     super(message);
@@ -28,12 +30,47 @@ function assertVectors(value: unknown, provider: string): number[][] {
     throw new EmbeddingProviderError(`${provider} returned no embeddings array.`);
   }
 
+  let expectedLength: number | null = null;
   return value.map((embedding, index) => {
-    if (!Array.isArray(embedding) || embedding.some((n) => typeof n !== "number")) {
+    if (
+      !Array.isArray(embedding) ||
+      embedding.length === 0 ||
+      embedding.some((n) => typeof n !== "number" || !Number.isFinite(n))
+    ) {
       throw new EmbeddingProviderError(`${provider} returned an invalid embedding at index ${index}.`);
+    }
+    if (expectedLength === null) {
+      expectedLength = embedding.length;
+    } else if (embedding.length !== expectedLength) {
+      throw new EmbeddingProviderError(
+        `${provider} returned inconsistent embedding dimensions at index ${index} (${embedding.length} vs ${expectedLength}).`
+      );
     }
     return embedding as number[];
   });
+}
+
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit,
+  timeoutMs: number,
+  provider: string
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), Math.max(1000, timeoutMs));
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } catch (error) {
+    if (error instanceof Error && error.name === "AbortError") {
+      throw new EmbeddingProviderError(
+        `${provider} embedding request timed out after ${timeoutMs}ms for ${url}.`
+      );
+    }
+    const message = error instanceof Error ? error.message : String(error);
+    throw new EmbeddingProviderError(`${provider} embedding request failed for ${url}: ${message}`);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 async function readJsonResponse<T>(response: Response, provider: string): Promise<T> {
@@ -61,11 +98,15 @@ async function readJsonResponse<T>(response: Response, provider: string): Promis
   return parsed as T;
 }
 
-async function embedWithOpenAI(settings: SemanticSettings, inputs: string[]): Promise<number[][]> {
+async function embedWithOpenAI(
+  settings: SemanticSettings,
+  inputs: string[],
+  timeoutMs: number
+): Promise<number[][]> {
   const baseUrl = normalizeOpenAIBaseUrl(settings.openaiBaseUrl, "https://api.openai.com/v1");
-  let response: Response;
-  try {
-    response = await fetch(`${baseUrl}/embeddings`, {
+  const response = await fetchWithTimeout(
+    `${baseUrl}/embeddings`,
+    {
       method: "POST",
       headers: {
         Authorization: `Bearer ${settings.openaiApiKey}`,
@@ -75,11 +116,10 @@ async function embedWithOpenAI(settings: SemanticSettings, inputs: string[]): Pr
         model: settings.openaiModel,
         input: inputs,
       }),
-    });
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    throw new EmbeddingProviderError(`OpenAI-compatible embedding request failed for ${baseUrl}: ${message}`);
-  }
+    },
+    timeoutMs,
+    "OpenAI-compatible"
+  );
 
   const parsed = await readJsonResponse<OpenAIEmbeddingResponse>(response, "OpenAI-compatible API");
   if (parsed.error?.message) {
@@ -101,22 +141,25 @@ async function embedWithOpenAI(settings: SemanticSettings, inputs: string[]): Pr
   return vectors;
 }
 
-async function embedWithOllama(settings: SemanticSettings, inputs: string[]): Promise<number[][]> {
+async function embedWithOllama(
+  settings: SemanticSettings,
+  inputs: string[],
+  timeoutMs: number
+): Promise<number[][]> {
   const baseUrl = normalizeOllamaBaseUrl(settings.ollamaBaseUrl, "http://localhost:11434");
-  let response: Response;
-  try {
-    response = await fetch(`${baseUrl}/api/embed`, {
+  const response = await fetchWithTimeout(
+    `${baseUrl}/api/embed`,
+    {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         model: settings.ollamaModel,
         input: inputs,
       }),
-    });
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    throw new EmbeddingProviderError(`Ollama embedding request failed for ${baseUrl}: ${message}`);
-  }
+    },
+    timeoutMs,
+    "Ollama"
+  );
 
   const parsed = await readJsonResponse<OllamaEmbeddingResponse>(response, "Ollama");
   if (parsed.error) {
@@ -135,28 +178,36 @@ async function embedWithOllama(settings: SemanticSettings, inputs: string[]): Pr
 
 export async function embedTexts(
   settings: SemanticSettings,
-  inputs: string[]
+  inputs: string[],
+  timeoutMs: number = EMBEDDING_REQUEST_TIMEOUT_MS
 ): Promise<number[][]> {
   const settingsError = validateSemanticSettings(settings);
   if (settingsError) throw new EmbeddingProviderError(settingsError);
   if (inputs.length === 0) return [];
 
   return settings.provider === "openai"
-    ? embedWithOpenAI(settings, inputs)
-    : embedWithOllama(settings, inputs);
+    ? embedWithOpenAI(settings, inputs, timeoutMs)
+    : embedWithOllama(settings, inputs, timeoutMs);
 }
 
-export async function testEmbeddingProvider(settings: SemanticSettings): Promise<{
+export async function testEmbeddingProvider(
+  settings: SemanticSettings,
+  timeoutMs: number = EMBEDDING_REQUEST_TIMEOUT_MS
+): Promise<{
   provider: SemanticSettings["provider"];
   model: string;
   dimensions: number;
+  latencyMs: number;
 }> {
-  const [embedding] = await embedTexts(settings, ["Roblox MCP semantic search test"]);
+  const startedAt = performance.now();
+  const [embedding] = await embedTexts(settings, ["Roblox MCP semantic search test"], timeoutMs);
+  const latencyMs = Math.max(0, Math.round(performance.now() - startedAt));
   if (!embedding) throw new EmbeddingProviderError("Embedding provider returned no test vector.");
 
   return {
     provider: settings.provider,
     model: getSemanticProviderModel(settings),
     dimensions: embedding.length,
+    latencyMs,
   };
 }

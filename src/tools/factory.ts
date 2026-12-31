@@ -54,7 +54,17 @@ export async function relayToolToApi(
         ...(activeClientId ? { clientId: activeClientId } : {}),
         ...params,
       }),
+      signal: AbortSignal.timeout(Math.max(1000, timeoutMs)),
     });
+
+    if (!resp.ok) {
+      const errorBody = await resp.text().catch(() => "");
+      return toolTextResponse(
+        `Primary returned HTTP ${resp.status}${errorBody ? `: ${errorBody.slice(0, MAX_ERROR_RESPONSE_CHARS)}` : ""}`,
+        outputOptions,
+        true
+      );
+    }
 
     const data = (await resp.json()) as Record<string, unknown>;
 
@@ -75,7 +85,20 @@ export async function relayToolToApi(
       while (Date.now() < deadline) {
         await new Promise((r) => setTimeout(r, 1000));
 
-        const progressResp = await fetch(progressUrl);
+        const remainingMs = deadline - Date.now();
+        if (remainingMs <= 0) break;
+
+        const progressResp = await fetch(progressUrl, {
+          signal: AbortSignal.timeout(Math.max(1000, Math.min(15_000, remainingMs))),
+        });
+        if (!progressResp.ok) {
+          const errorBody = await progressResp.text().catch(() => "");
+          return toolTextResponse(
+            `Failed polling primary progress (HTTP ${progressResp.status})${errorBody ? `: ${errorBody.slice(0, MAX_ERROR_RESPONSE_CHARS)}` : ""}`,
+            outputOptions,
+            true
+          );
+        }
         const job = (await progressResp.json()) as Record<string, unknown>;
 
         if (job.status === "done") {
@@ -220,9 +243,8 @@ export async function sendAndWait(options: SendAndWaitOptions): Promise<ToolText
 
   const isFailure =
     response === undefined ||
-    (failureField === "error"
-      ? response.error !== undefined
-      : response.output === undefined);
+    response.error !== undefined ||
+    (failureField !== "error" && response.output === undefined);
 
   if (isFailure) {
     const text =

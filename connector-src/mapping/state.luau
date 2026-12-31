@@ -23,6 +23,8 @@ function ScriptMappingState.new()
         total = 0,
         processed = 0,
         skipped = 0,
+        scanErrors = 0,
+        lastError = nil,
         disabled = false,
         statusDirty = false,
         clientId = nil,
@@ -59,11 +61,35 @@ function ScriptMappingState:IsActiveSession(session, generation, clientId)
 end
 
 function ScriptMappingState:IsFinished(processedOverride)
+    if self.disabled then
+        return false
+    end
     local processed = processedOverride == nil and self.processed or processedOverride
-    return self.disabled or (
-        self.initialScanFinished and
-        processed >= self.total
-    )
+    return self.initialScanFinished and processed >= self.total
+end
+
+function ScriptMappingState:GetSyncState(processedOverride)
+    if self.disabled then
+        return "disabled"
+    end
+    if not self.initialScanFinished then
+        return "syncing"
+    end
+    local processed = processedOverride == nil and self.processed or processedOverride
+    if processed < self.total then
+        return "syncing"
+    end
+    local scanErrors = self.scanErrors or 0
+    if self.total == 0 then
+        return scanErrors > 0 and "error" or "empty"
+    end
+    if self.skipped >= self.total then
+        return "error"
+    end
+    if self.skipped > 0 or scanErrors > 0 then
+        return "incomplete"
+    end
+    return "complete"
 end
 
 function ScriptMappingState:Reset(clientId, session)
@@ -77,6 +103,8 @@ function ScriptMappingState:Reset(clientId, session)
     self.total = 0
     self.processed = 0
     self.skipped = 0
+    self.scanErrors = 0
+    self.lastError = nil
     self.statusDirty = true
     self.disabled = false
     self.clientId = clientId

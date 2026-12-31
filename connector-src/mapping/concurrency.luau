@@ -9,7 +9,7 @@ end
 
 function Concurrency:Reduce()
     local pipeline = self.pipeline
-    local nextLimit = math.max(4, math.floor(pipeline.currentWorkers / 2))
+    local nextLimit = math.max(1, math.floor(pipeline.currentWorkers / 2))
     if nextLimit >= pipeline.currentWorkers then return end
 
     pipeline.currentWorkers = nextLimit

@@ -13,6 +13,7 @@ local JobStatus = dependencies.JobStatus
 local FailedResync = dependencies.FailedResync
 local UploadClient = dependencies.UploadClient
 local DecompilerClient = dependencies.DecompilerClient
+local IsCurrentConnector = dependencies.IsCurrentConnector or function() return true end
 local EnqueueScriptSourceUpload = UploadClient.EnqueueScriptSourceUpload
 local IsScriptMappingTransportReady = UploadClient.IsScriptMappingTransportReady
 local ResetScriptSourceUploadQueue = UploadClient.ResetScriptSourceUploadQueue
@@ -24,15 +25,33 @@ local RefreshDecompilerPlan = DecompilerClient.RefreshDecompilerPlan
 local ResetDecompilerClient = DecompilerClient.ResetDecompilerClient
 local MappingMaxAttempts = 4
 local MappingRetryMaxSeconds = 8
+local ScanMaxRetries = 5
+local ScanRetryMaxSeconds = 16
 local SourceCacheLookupBatchMax = 256
+local scanRetryAttempts = 0
 local HandleMappingWorkerError
+
+local function EmitWarning(message)
+    local output = if type(warn) == "function" then warn else print
+    output(message)
+end
+
+local function RecordScanError(message)
+    local text = tostring(message or "unknown scan error")
+    ScriptMappingPipeline.scanErrors = (ScriptMappingPipeline.scanErrors or 0) + 1
+    ScriptMappingPipeline.lastError = text
+    if ScriptMappingPipeline.scanErrors <= 3 then
+        EmitWarning("[roblox-mcp] script scan error: " .. text)
+    end
+end
 
 local function GetDataModelScripts()
     local ok, scripts = pcall(function() return game:QueryDescendants("LuaSourceContainer") end)
-    if ok and type(scripts) == "table" then return scripts end
+    if ok and type(scripts) == "table" and #scripts > 0 then return scripts end
     local result = {}
     for _, instance in game:GetDescendants() do
-        if instance:IsA("LuaSourceContainer") then table.insert(result, instance) end
+        local isScriptOk, isScript = pcall(function() return instance:IsA("LuaSourceContainer") end)
+        if isScriptOk and isScript then table.insert(result, instance) end
     end
     return result
 end
@@ -356,6 +375,7 @@ local function ResumeDeferredScriptMappings()
 end
 
 local function StartScriptMapping(clientId)
+    if not IsCurrentConnector() then return end
     if not IsScriptMappingTransportReady(clientId) then return end
 
     ScriptMappingPipeline.clientId = clientId
@@ -363,12 +383,20 @@ local function StartScriptMapping(clientId)
 
     if not ScriptMappingPipeline.descendantConnection then
         ScriptMappingPipeline.descendantConnection = game.DescendantAdded:Connect(function(script)
-            if not script:IsA("LuaSourceContainer") then
+            if not IsCurrentConnector() then
+                local connection = ScriptMappingPipeline.descendantConnection
+                ScriptMappingPipeline.descendantConnection = nil
+                if connection then pcall(function() connection:Disconnect() end) end
                 return
             end
-
-            if not IsCandidateScriptForMapping(script) then return end
-            QueueScriptForMapping(script)
+            local ok, err = pcall(function()
+                if not script:IsA("LuaSourceContainer") then return end
+                if not IsCandidateScriptForMapping(script) then return end
+                QueueScriptForMapping(script)
+            end)
+            if not ok then
+                RecordScanError("DescendantAdded: " .. tostring(err))
+            end
         end)
     end
 
@@ -380,6 +408,7 @@ local function StartScriptMapping(clientId)
     task.spawn(function()
         local ScriptsToQueue = {}
         local scanCompleted = false
+        local scanCandidateErrors = 0
         local success, scanError = pcall(function()
             local CategoriesToMap = {
                 GetDataModelScripts(),
@@ -389,13 +418,15 @@ local function StartScriptMapping(clientId)
 
             for _, category in CategoriesToMap do
                 for _, script in category do
-                    if generation ~= ScriptMappingPipeline.generation then return end
+                    if not IsCurrentConnector() or generation ~= ScriptMappingPipeline.generation then return end
                     local candidateOk, debugId = pcall(function()
                         if not script:IsA("LuaSourceContainer") then return nil end
                         if not IsCandidateScriptForMapping(script) then return nil end
                         return script:GetDebugId()
                     end)
                     if not candidateOk then
+                        scanCandidateErrors += 1
+                        RecordScanError(debugId)
                         continue
                     end
                     if not debugId then continue end
@@ -414,7 +445,7 @@ local function StartScriptMapping(clientId)
             local function flushPreparedScripts()
                 FetchCachedScriptSources(clientId, hashesToFetch)
                 for _, item in scriptsToDispatch do
-                    if generation ~= ScriptMappingPipeline.generation then return end
+                    if not IsCurrentConnector() or generation ~= ScriptMappingPipeline.generation then return end
                     if IsScriptMappingTransportReady(clientId) then
                         ScriptMappingPipeline.workers:QueueOperation(item.script, nil, generation, item.debugId)
                     else
@@ -426,7 +457,7 @@ local function StartScriptMapping(clientId)
             end
 
             for idx, item in ScriptsToQueue do
-                if generation ~= ScriptMappingPipeline.generation then return end
+                if not IsCurrentConnector() or generation ~= ScriptMappingPipeline.generation then return end
                 local scriptHash = GetScriptHashForInstance(item.script)
                 if scriptHash then table.insert(hashesToFetch, scriptHash) end
                 table.insert(scriptsToDispatch, item)
@@ -441,15 +472,20 @@ local function StartScriptMapping(clientId)
             scanCompleted = true
         end)
 
-        if generation ~= ScriptMappingPipeline.generation then return end
+        if not IsCurrentConnector() or generation ~= ScriptMappingPipeline.generation then return end
         ScriptMappingPipeline.initialScanRunning = false
         if success and scanCompleted then
+            scanRetryAttempts = 0
+            if scanCandidateErrors > 3 then
+                EmitWarning(string.format("[roblox-mcp] script scan skipped %d scripts due to errors (last: %s)", scanCandidateErrors, tostring(ScriptMappingPipeline.lastError)))
+            end
             ScriptMappingPipeline.initialScanFinished = true
             ScriptMappingPipeline.stateVersion += 1
             PublishCurrentMappingStatus()
             return
         end
 
+        RecordScanError(scanError or "script scan interrupted")
         for _, item in ScriptsToQueue do
             local job = ScriptMappingPipeline.jobs[item.debugId]
             if ScriptMappingPipeline:CanDeferScanJob(job, generation) then
@@ -479,7 +515,29 @@ local function StartScriptMapping(clientId)
                 end
             end
         end
-        task.delay(1, function()
+
+        scanRetryAttempts += 1
+        if scanRetryAttempts >= ScanMaxRetries then
+            EmitWarning(string.format("[roblox-mcp] script scan aborted after %d attempts: %s", scanRetryAttempts, tostring(ScriptMappingPipeline.lastError)))
+            for _, item in ScriptsToQueue do
+                local job = ScriptMappingPipeline.jobs[item.debugId]
+                if job and job.generation == generation and (job.state == "queued" or job.state == "deferred") then
+                    JobStatus:MarkFailed(
+                        item.debugId,
+                        "Scan aborted after max retries: " .. tostring(ScriptMappingPipeline.lastError),
+                        false
+                    )
+                end
+            end
+            ScriptMappingPipeline.initialScanFinished = true
+            ScriptMappingPipeline.stateVersion += 1
+            PublishCurrentMappingStatus()
+            return
+        end
+
+        local retryDelay = math.min(2 ^ math.max(0, scanRetryAttempts - 1), ScanRetryMaxSeconds)
+        task.delay(retryDelay, function()
+            if not IsCurrentConnector() or generation ~= ScriptMappingPipeline.generation then return end
             ResumeDeferredScriptMappings()
             StartScriptMapping(clientId)
         end)
@@ -488,17 +546,32 @@ end
 
 local function ResetScriptMappingState(clientId)
     local previousDescendantConnection = ScriptMappingPipeline.descendantConnection
+    local previousJobs = ScriptMappingPipeline.jobs
     local nextGeneration = ScriptMappingPipeline.generation + 1
     local session = UploadSession.new(
         GenerateSessionGuid(),
         DateTime.now().UnixTimestampMillis,
         nextGeneration
     )
+    if type(previousJobs) == "table" then
+        for _, job in previousJobs do
+            local connection = job and job.destroyingConnection
+            if connection then
+                job.destroyingConnection = nil
+                pcall(function() connection:Disconnect() end)
+            end
+        end
+    end
+    scanRetryAttempts = 0
+    ScriptMappingPipeline.decompileCooldownUntil = nil
     ScriptMappingPipeline:Reset(clientId, session)
     ResetDecompilerClient()
+    if JobStatus and type(JobStatus.Reset) == "function" then
+        JobStatus:Reset()
+    end
 
     if previousDescendantConnection then
-        previousDescendantConnection:Disconnect()
+        pcall(function() previousDescendantConnection:Disconnect() end)
         ScriptMappingPipeline.descendantConnection = nil
     end
 

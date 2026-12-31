@@ -3,7 +3,12 @@ import { z } from "zod";
 import { clientStampPrefix, toolTextResponse, type ToolTextResponse } from "../../factory.js";
 import { isSecondaryRelay, relayToolToApi } from "../../factory.js";
 import { maxOutputCharsSchema } from "../../schemas.js";
-import { fetchScriptSearchIndex, type ScriptSearchDocument } from "./script-sources.js";
+import {
+  fetchCachedScriptSearchIndex,
+  fetchScriptSearchIndex,
+  resolveOfflinePlaceId,
+  type ScriptSearchDocument,
+} from "./script-sources.js";
 
 interface ScriptMatch {
   script: ScriptSearchDocument;
@@ -181,10 +186,44 @@ export default function register(server: McpServer): void {
           .describe("When false, matches case-insensitively. Equivalent to grep -i. (default: true)")
           .optional()
           .default(true),
+        placeId: z
+          .number()
+          .int()
+          .positive()
+          .describe("Optional cached placeId to search offline from persistent places/ export.")
+          .optional(),
         maxOutputChars: maxOutputCharsSchema,
       }),
     },
     async (options): Promise<ToolTextResponse> => {
+      const offlinePlaceId = await resolveOfflinePlaceId(options.placeId);
+      if (offlinePlaceId !== null) {
+        let regex: RegExp;
+        try {
+          regex = compileQuery(options.query, options.literal, options.caseSensitive);
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          return toolTextResponse(`Invalid regex pattern: ${message}`, {}, true);
+        }
+
+        const cachedResult = await fetchCachedScriptSearchIndex(offlinePlaceId);
+        if (!cachedResult.ok) return cachedResult.response;
+
+        const { matches, totalMatches, limited } = searchScripts(
+          cachedResult.index.scripts,
+          regex,
+          options
+        );
+        return toolTextResponse(
+          `[CACHED place:${offlinePlaceId}]\n` +
+            formatResults(totalMatches, matches, limited, " (offline cache)"),
+          {
+            maxOutputChars: options.maxOutputChars,
+            truncationHint: "Rerun script-grep with a narrower query, lower limit, or lower maxResults.",
+          }
+        );
+      }
+
       // Secondary mode: script sources live on the primary, relay the request.
       if (isSecondaryRelay()) {
         return relayToolToApi("script-grep", {

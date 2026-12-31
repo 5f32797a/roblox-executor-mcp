@@ -7,7 +7,17 @@ local QueueMappedScriptSource = context.QueueMappedScriptSource
     -- Script mapping is off at connect. semantic-search-scripts and script-grep ask for it
     -- the first time they need the index. Once started it stays on for this session.
     Bridge:BindToType("start-script-mapping", function()
-        local clientId = ScriptMappingPipeline.clientId or Bridge.ClientId
+        local clientId = Bridge.ClientId or ScriptMappingPipeline.clientId
+        if not clientId or not Bridge.Connected then
+            return { status = "not_ready", error = "Bridge registration is not complete yet." }
+        end
+        ScriptMappingPipeline.bridge = Bridge
+        if type(context.StartUploadQueue) == "function" then
+            context.StartUploadQueue()
+        end
+        if ScriptMappingPipeline.clientId ~= clientId and type(context.ResetScriptMappingState) == "function" then
+            context.ResetScriptMappingState(clientId)
+        end
         local alreadyRunning = not ScriptMappingPipeline.disabled
             and (ScriptMappingPipeline.initialScanRunning or ScriptMappingPipeline.initialScanFinished)
         context.Environment.MCP_ScriptMappingStarted = true
@@ -20,6 +30,9 @@ local QueueMappedScriptSource = context.QueueMappedScriptSource
         context.StartFailedScriptResync()
         context.ResumeDeferredScriptMappings()
         context.PublishScriptMappingStatus()
+        if type(context.StartPlaceSnapshot) == "function" then
+            context.StartPlaceSnapshot(clientId)
+        end
         print("[roblox-mcp] script indexing started for search tools")
         return { status = "started" }
     end)
@@ -52,7 +65,7 @@ local QueueMappedScriptSource = context.QueueMappedScriptSource
 
         local debugId = scriptInstance:GetDebugId()
         local mappingJob = ScriptMappingPipeline.jobs[debugId]
-        if ScriptMappingPipeline.clientId and (not mappingJob or mappingJob.state ~= "mapped") then
+        if ScriptMappingPipeline.clientId and not ScriptMappingPipeline.disabled and (not mappingJob or mappingJob.state ~= "mapped") then
             QueueMappedScriptSource(
                 scriptInstance,
                 source,

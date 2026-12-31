@@ -3,7 +3,15 @@ import { z } from "zod";
 import { clientStampPrefix, sendAndWait, toolTextResponse } from "../../factory.js";
 import { isSecondaryRelay, relayToolToApi } from "../../factory.js";
 import { maxOutputCharsSchema } from "../../schemas.js";
-import { fetchScriptSearchIndex, type ScriptSearchDocument } from "./script-sources.js";
+import {
+  readCachedScriptSource,
+  resolveCachedPlaceDir,
+} from "../../../bridge/handlers/shared/place-export-store.js";
+import {
+  fetchScriptSearchIndex,
+  resolveOfflinePlaceId,
+  type ScriptSearchDocument,
+} from "./script-sources.js";
 
 const DEFAULT_SCRIPT_MAX_LINES = 80;
 const HARD_SCRIPT_MAX_LINES = 2000;
@@ -89,10 +97,53 @@ export default function register(server: McpServer): void {
           .describe("Maximum lines to return (default: 80, max: 2000). Use explicit startLine/endLine ranges for large scripts.")
           .optional()
           .default(DEFAULT_SCRIPT_MAX_LINES),
+        placeId: z
+          .number()
+          .int()
+          .positive()
+          .describe("Optional cached placeId to read offline from persistent places/ export.")
+          .optional(),
         maxOutputChars: maxOutputCharsSchema,
       }),
     },
-    async ({ scriptGetterSource, scriptPath, startLine, endLine, maxLines, maxOutputChars }) => {
+    async ({ scriptGetterSource, scriptPath, startLine, endLine, maxLines, placeId, maxOutputChars }) => {
+      const offlinePlaceId = await resolveOfflinePlaceId(placeId);
+      if (offlinePlaceId !== null) {
+        if (!scriptPath) {
+          return toolTextResponse(
+            "Offline cached reads require scriptPath (Roblox path, relativePath, or debugId). scriptGetterSource requires a live client.",
+            {},
+            true
+          );
+        }
+        const placeDir = await resolveCachedPlaceDir(offlinePlaceId);
+        if (!placeDir) {
+          return toolTextResponse(
+            `Cached place not found: place:${offlinePlaceId}. Use list-clients to see available cached places.`,
+            {},
+            true
+          );
+        }
+        const proxyMatch = scriptPath.match(/^<ScriptProxy: (.+)>$/);
+        const lookup = proxyMatch?.[1] ?? scriptPath;
+        const loaded = await readCachedScriptSource(offlinePlaceId, lookup);
+        if (!loaded) {
+          return toolTextResponse(
+            `Cached script not found in place:${offlinePlaceId}: ${scriptPath}`,
+            {},
+            true
+          );
+        }
+        return toolTextResponse(
+          `[CACHED place:${offlinePlaceId} ${loaded.entry.path}]\n` +
+            formatSourceRange(loaded.source, startLine, endLine, maxLines),
+          {
+            maxOutputChars,
+            truncationHint: "Rerun get-script-content with startLine/endLine or a smaller maxLines value.",
+          }
+        );
+      }
+
       // Secondary mode: relay to primary which has the script source index.
       if (isSecondaryRelay()) {
         return relayToolToApi("get-script-content", {

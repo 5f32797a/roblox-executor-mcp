@@ -12,6 +12,16 @@ export interface ScriptSourceStatus {
 
 export function semanticPartialIndexWarning(status: SemanticIndexStatus): string | undefined {
   const { chunkCount, embeddedChunks, sourceIndexComplete } = status;
+  if (chunkCount <= 0) {
+    const sourceWarning = sourceIndexComplete
+      ? ""
+      : " Connector source sync is also incomplete or contains skips.";
+    return (
+      "WARNING: No script chunks are indexed yet (0/0). Sync scripts and run semantic indexing first." +
+      sourceWarning
+    );
+  }
+
   const embeddingIndexComplete = embeddedChunks >= chunkCount;
   if (embeddingIndexComplete && sourceIndexComplete) return undefined;
 
@@ -22,7 +32,7 @@ export function semanticPartialIndexWarning(status: SemanticIndexStatus): string
     );
   }
 
-  const percent = chunkCount > 0 ? Math.round((embeddedChunks / chunkCount) * 100) : 0;
+  const percent = Math.round((embeddedChunks / chunkCount) * 100);
   const sourceWarning = sourceIndexComplete
     ? ""
     : " Connector source sync is also incomplete or contains skips.";
@@ -37,6 +47,17 @@ export function semanticIndexReadyMessage(
   sources: ScriptSourceStatus
 ): string {
   const { chunkCount, embeddedChunks, sourceIndexComplete } = status;
+  if (chunkCount <= 0) {
+    if (sourceIndexComplete) {
+      return "No script chunks available to index (0/0 chunks embedded).";
+    }
+    return (
+      `No script chunks available to index (0/0 chunks embedded). ` +
+      `Source sync is partial (${sources.mappedSources}/${sources.sourcesToMap} uploaded, ` +
+      `${sources.skippedSources} skipped).`
+    );
+  }
+
   if (sourceIndexComplete) {
     return `Semantic index ready: ${embeddedChunks}/${chunkCount} chunks embedded.`;
   }

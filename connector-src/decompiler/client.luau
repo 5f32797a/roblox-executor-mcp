@@ -81,12 +81,15 @@ end
 
 local function GetScriptHashForInstance(script)
     local debugId = script:GetDebugId()
-    if ScriptMappingPipeline.scriptHashByDebugId[debugId] ~= nil then
-        return ScriptMappingPipeline.scriptHashByDebugId[debugId] or nil
+    local cached = ScriptMappingPipeline.scriptHashByDebugId[debugId]
+    if type(cached) == "string" and cached ~= "" then
+        return cached
     end
 
     local scriptHash = ReadScriptHash(script)
-    ScriptMappingPipeline.scriptHashByDebugId[debugId] = scriptHash or false
+    if scriptHash then
+        ScriptMappingPipeline.scriptHashByDebugId[debugId] = scriptHash
+    end
     return scriptHash
 end
 

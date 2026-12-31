@@ -9,18 +9,43 @@ import {
 } from "../../../../semantic/settings.js";
 import { readJsonBody } from "../../../body.js";
 
+function respondJson(res: ServerResponse, status: number, body: unknown): void {
+  res.writeHead(status, {
+    "Content-Type": "application/json",
+    "Cache-Control": "no-store",
+  });
+  res.end(JSON.stringify(body));
+}
+
 function mergeSettings(settings: SemanticSettings, input: SemanticSettingsInput): SemanticSettings {
+  const provider =
+    input.provider === "openai" || input.provider === "ollama" ? input.provider : settings.provider;
+  const savedOpenaiBaseUrl = normalizeOpenAIBaseUrl(
+    settings.openaiBaseUrl,
+    "https://api.openai.com/v1"
+  );
+  const requestedOpenaiBaseUrl =
+    typeof input.openaiBaseUrl === "string" && input.openaiBaseUrl.trim()
+      ? normalizeOpenAIBaseUrl(input.openaiBaseUrl, savedOpenaiBaseUrl)
+      : savedOpenaiBaseUrl;
+  const hasExplicitKey = typeof input.openaiApiKey === "string";
+  const providedKey = hasExplicitKey ? (input.openaiApiKey as string).trim() : "";
+
+  if (
+    provider === "openai" &&
+    requestedOpenaiBaseUrl !== savedOpenaiBaseUrl &&
+    !providedKey
+  ) {
+    throw new Error(
+      "Provide an API key explicitly when testing a different OpenAI-compatible base URL."
+    );
+  }
+
   return {
     enabled: typeof input.enabled === "boolean" ? input.enabled : settings.enabled,
-    provider: input.provider === "openai" || input.provider === "ollama" ? input.provider : settings.provider,
-    openaiApiKey:
-      typeof input.openaiApiKey === "string" && input.openaiApiKey.trim()
-        ? input.openaiApiKey.trim()
-        : settings.openaiApiKey,
-    openaiBaseUrl:
-      typeof input.openaiBaseUrl === "string" && input.openaiBaseUrl.trim()
-        ? normalizeOpenAIBaseUrl(input.openaiBaseUrl, settings.openaiBaseUrl)
-        : settings.openaiBaseUrl,
+    provider,
+    openaiApiKey: hasExplicitKey ? providedKey : settings.openaiApiKey,
+    openaiBaseUrl: requestedOpenaiBaseUrl,
     openaiModel:
       typeof input.openaiModel === "string" && input.openaiModel.trim()
         ? input.openaiModel.trim()
@@ -46,11 +71,9 @@ export async function POST(req: IncomingMessage, res: ServerResponse): Promise<v
     const settings = mergeSettings(await loadSemanticSettings(), input);
     const result = await testEmbeddingProvider(settings);
 
-    res.writeHead(200, { "Content-Type": "application/json" });
-    res.end(JSON.stringify({ ok: true, ...result }));
+    respondJson(res, 200, { ok: true, ...result });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Semantic provider test failed.";
-    res.writeHead(400, { "Content-Type": "application/json" });
-    res.end(JSON.stringify({ ok: false, error: message }));
+    respondJson(res, 400, { ok: false, error: message });
   }
 }

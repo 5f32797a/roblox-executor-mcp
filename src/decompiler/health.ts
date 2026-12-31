@@ -58,6 +58,18 @@ interface DecompilerProviderHealthState {
 
 const healthByClientAndProvider = new Map<string, DecompilerProviderHealthState>();
 const THROUGHPUT_IDLE_RESET_MS = 2000;
+const FAILURE_COOLDOWN_LIMIT = 3;
+
+function isBadRequestError(statusCode?: number): boolean {
+  return (
+    statusCode !== undefined &&
+    statusCode >= 400 &&
+    statusCode < 500 &&
+    statusCode !== 401 &&
+    statusCode !== 403 &&
+    statusCode !== 429
+  );
+}
 
 function cleanNumber(value: unknown): number | undefined {
   if (typeof value !== "number" || !Number.isFinite(value)) return undefined;
@@ -388,6 +400,8 @@ export function recordDecompilerProviderFailure(options: {
   runtime: DecompilerRuntimeSettings;
   statusCode?: number;
   timedOut?: boolean;
+  retryAfterMs?: number;
+  connectionRefused?: boolean;
   latencyMs?: number;
   clientId?: string;
 }): void {
@@ -411,13 +425,36 @@ export function recordDecompilerProviderFailure(options: {
       health.cooldownUntilMs = now + cooldownMs;
     }
   } else if (rateLimitedError(options.errorMessage, options.statusCode)) {
-    health.rateLimitedUntilMs = now + cooldownMs;
+    const retryAfterMs =
+      options.retryAfterMs !== undefined && Number.isFinite(options.retryAfterMs) && options.retryAfterMs > 0
+        ? Math.min(600_000, Math.round(options.retryAfterMs))
+        : cooldownMs;
+    health.rateLimitedUntilMs = now + retryAfterMs;
     health.status = "rate_limited";
+  } else if (options.connectionRefused) {
+    // Local provider not running: skip fast on subsequent scripts without stalling
+    // fallback, using a short cooldown so starting the server later recovers quickly.
+    health.failureCount += 1;
+    if (options.runtime.adaptiveFallback !== false) {
+      health.cooldownUntilMs = now + Math.min(cooldownMs, 15_000);
+      health.status = "cooling_down";
+    }
+  } else if (isBadRequestError(options.statusCode)) {
+    // Per-script 4xx rejections (400/404/413/422, etc.) should not trip a
+    // global cooldown across all scripts and clients.
+    if ((health.cooldownUntilMs ?? 0) <= now) {
+      health.status = health.slowCount > 0 ? "slow" : "healthy";
+    }
   } else {
     health.failureCount += 1;
-    health.status = "cooling_down";
-    if (options.runtime.adaptiveFallback !== false) {
+    if (
+      options.runtime.adaptiveFallback !== false &&
+      health.failureCount >= FAILURE_COOLDOWN_LIMIT
+    ) {
       health.cooldownUntilMs = now + cooldownMs;
+      health.status = "cooling_down";
+    } else if ((health.cooldownUntilMs ?? 0) <= now) {
+      health.status = health.slowCount > 0 ? "slow" : "healthy";
     }
   }
 }

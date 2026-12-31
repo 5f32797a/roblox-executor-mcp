@@ -20,6 +20,13 @@ function JobStatus:Publish()
     self.pipeline.statusDirty = true
 end
 
+function JobStatus:Reset()
+    self.failureCount = 0
+    self.pendingFailures = 0
+    self.lastFailure = nil
+    self.summaryScheduled = false
+end
+
 function JobStatus:MarkMapped(debugId, shouldPublish)
     local pipeline = self.pipeline
     local job = pipeline.jobs[debugId]

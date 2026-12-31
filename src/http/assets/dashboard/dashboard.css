@@ -938,8 +938,99 @@ body[data-has-background-media="true"] .sidebar {
     gap: 12px;
 }
 
+.sidebar-section-footer .scripts-sync-actions {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
 .sidebar-section-footer .scripts-sync-badge {
     align-self: flex-start;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 8px;
+    border-radius: 99px;
+    border: 1px solid var(--border);
+    background: var(--surface-raised);
+    color: var(--text-secondary);
+    font-size: 11px;
+    font-weight: 500;
+    line-height: 1.4;
+}
+
+.sidebar-section-footer .scripts-sync-badge--synced {
+    color: var(--green);
+    background: var(--green-dim);
+    border-color: rgba(34, 197, 94, 0.35);
+}
+
+.sidebar-section-footer .scripts-sync-badge--syncing {
+    color: var(--blue);
+    background: var(--blue-dim);
+    border-color: rgba(59, 130, 246, 0.35);
+}
+
+.sidebar-section-footer .scripts-sync-badge--disabled {
+    color: var(--text-secondary);
+    background: var(--surface-raised);
+    border-color: var(--border-light);
+}
+
+.sidebar-section-footer .scripts-sync-badge--empty {
+    color: var(--text-secondary);
+    background: var(--surface-raised);
+    border-color: var(--border);
+}
+
+.sidebar-section-footer .scripts-sync-badge--partial {
+    color: var(--amber);
+    background: var(--amber-dim);
+    border-color: rgba(245, 158, 11, 0.35);
+}
+
+.sidebar-section-footer .scripts-sync-badge--error {
+    color: var(--red);
+    background: var(--red-dim);
+    border-color: rgba(239, 68, 68, 0.35);
+}
+
+.scripts-sync-btn {
+    padding: 3px 10px;
+    border-radius: 6px;
+    border: 1px solid var(--border-light);
+    background: var(--surface-raised);
+    color: var(--text);
+    font-family: var(--sans);
+    font-size: 11px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background var(--transition), border-color var(--transition);
+}
+
+.scripts-sync-btn:hover:not(:disabled) {
+    background: var(--surface-hover);
+    border-color: var(--blue);
+}
+
+.scripts-sync-btn:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
+.topbar-offline-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 3px 10px;
+    border-radius: 99px;
+    background: var(--red-dim);
+    color: var(--red);
+    border: 1px solid rgba(239, 68, 68, 0.35);
+    font-size: 11px;
+    font-weight: 500;
+    white-space: nowrap;
 }
 
 .sidebar-section-footer .tool-run-btn {

@@ -146,27 +146,73 @@ function stripStringsAndComments(line: string): string {
   return sanitizeLuauForStructure(line);
 }
 
-function countWord(line: string, word: string): number {
-  return line.match(new RegExp(`\\b${word}\\b`, "g"))?.length ?? 0;
-}
+const EXPRESSION_IF_PREDECESSORS = new Set([
+  "=",
+  "(",
+  "[",
+  "{",
+  ",",
+  "return",
+  "and",
+  "or",
+  "not",
+  "+",
+  "-",
+  "*",
+  "/",
+  "%",
+  "^",
+  "..",
+  "==",
+  "~=",
+  "<",
+  "<=",
+  ">",
+  ">=",
+  "#",
+]);
+const LUAU_TOKEN_REGEX =
+  /[A-Za-z_][A-Za-z0-9_]*|\d+(?:\.\d+)?|::|\.\.|==|~=|<=|>=|[=+\-*/%^#<>(),;{}[\]]/g;
 
-function blockDelta(line: string): number {
-  const sanitized = line;
-  const opens =
-    countWord(sanitized, "function") +
-    countWord(sanitized, "do") +
-    countWord(sanitized, "if") +
-    countWord(sanitized, "repeat");
-  const closes = countWord(sanitized, "end") + countWord(sanitized, "until");
-  return opens - closes;
+function blockDeltaWithState(
+  line: string,
+  prevToken: string | null
+): { delta: number; lastToken: string | null } {
+  const tokens = line.match(LUAU_TOKEN_REGEX);
+  if (!tokens || tokens.length === 0) return { delta: 0, lastToken: prevToken };
+
+  let opens = 0;
+  let closes = 0;
+  let prev = prevToken;
+
+  for (let i = 0; i < tokens.length; i += 1) {
+    const token = tokens[i]!;
+    if (token === "if") {
+      // Only statement-position `if` requires a matching `end`; Luau expression `if cond then a else b` follows an operator/delimiter/return.
+      if (prev === null || !EXPRESSION_IF_PREDECESSORS.has(prev)) {
+        opens += 1;
+      }
+    } else if (token === "function" || token === "do" || token === "repeat") {
+      opens += 1;
+    } else if (token === "end" || token === "until") {
+      closes += 1;
+    }
+    prev = token;
+  }
+
+  return { delta: opens - closes, lastToken: prev };
 }
 
 function findBlockEnd(structureLines: string[], startIndex: number): number {
-  let depth = blockDelta(structureLines[startIndex] ?? "");
+  const first = blockDeltaWithState(structureLines[startIndex] ?? "", null);
+  let depth = first.delta;
+  let prevToken = first.lastToken;
   if (depth <= 0) return startIndex;
 
   for (let i = startIndex + 1; i < structureLines.length; i += 1) {
-    depth += blockDelta(structureLines[i] ?? "");
+    const step = blockDeltaWithState(structureLines[i] ?? "", prevToken);
+    depth += step.delta;
+    prevToken = step.lastToken;
     if (depth <= 0) return i;
   }
 

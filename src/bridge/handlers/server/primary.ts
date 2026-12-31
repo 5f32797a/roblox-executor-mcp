@@ -1,7 +1,12 @@
 import { createServer, IncomingMessage, ServerResponse } from "http";
 import { WebSocketServer } from "ws";
-import { WS_PORT } from "../../../config.js";
-import { dispatchHttp, dispatchWs, loadRoutes } from "../../../http/router.js";
+import { BRIDGE_HOST, WS_PORT } from "../../../config.js";
+import {
+  dispatchHttp,
+  dispatchWs,
+  isAuthorizedWsUpgrade,
+  loadRoutes,
+} from "../../../http/router.js";
 import {
   resetPrimaryState,
   setInstanceRole,
@@ -12,10 +17,6 @@ export async function startAsPrimary(): Promise<void> {
   await loadRoutes();
 
   return new Promise((resolve, reject) => {
-    setInstanceRole("primary");
-    resetRegistry();
-    resetPrimaryState();
-
     const httpServer = createServer((req: IncomingMessage, res: ServerResponse) => {
       void dispatchHttp(req, res);
     });
@@ -29,12 +30,26 @@ export async function startAsPrimary(): Promise<void> {
       }
     });
 
-    httpServer.listen(WS_PORT, () => {
+    httpServer.listen(WS_PORT, BRIDGE_HOST, () => {
+      setInstanceRole("primary");
+      resetRegistry();
+      resetPrimaryState();
+
       console.error(
-        `[Primary] MCP Bridge listening on port ${WS_PORT} (WebSocket + HTTP)`
+        `[Primary] MCP Bridge listening on ${BRIDGE_HOST}:${WS_PORT} (WebSocket + HTTP)`
       );
 
-      const wss = new WebSocketServer({ server: httpServer });
+      const wss = new WebSocketServer({
+        server: httpServer,
+        verifyClient: ({ req }, done) => {
+          const check = isAuthorizedWsUpgrade(req);
+          if (!check.ok) {
+            done(false, check.status, check.error);
+            return;
+          }
+          done(true);
+        },
+      });
       wss.on("connection", (ws, req) => dispatchWs(ws, req));
 
       resolve();

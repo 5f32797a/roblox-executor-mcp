@@ -62,8 +62,17 @@ function findUniqueClientByIdOrPrefix(clientId: string): RobloxClient | undefine
   return matches.length === 1 ? matches[0] : undefined;
 }
 
+export function parsePinnedPlaceId(clientId?: string): number | null {
+  if (typeof clientId !== "string") return null;
+  const match = /^place:(\d+)$/.exec(clientId.trim());
+  if (!match?.[1]) return null;
+  const parsed = Number(match[1]);
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
+}
+
 export function getActiveClientId(): string | undefined {
   if (!activeClientId) return undefined;
+  if (parsePinnedPlaceId(activeClientId) !== null) return activeClientId;
   if (activeClientIsRemote) return activeClientId;
   const active = clientRegistry.get(activeClientId);
   if (!active || !isClientActive(active)) {
@@ -86,6 +95,28 @@ export function resetRegistry(): void {
   activeClientIsRemote = false;
 }
 
+function normalizeSessionId(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > 160) return undefined;
+  return trimmed;
+}
+
+function normalizeFiniteInt(value: unknown): number {
+  if (typeof value === "number" && Number.isFinite(value)) return Math.trunc(value);
+  if (typeof value === "string" && /^-?\d+$/.test(value.trim())) {
+    const parsed = Number(value.trim());
+    if (Number.isSafeInteger(parsed)) return parsed;
+  }
+  return 0;
+}
+
+function normalizeText(value: unknown, fallback: string): string {
+  if (typeof value !== "string") return fallback;
+  const trimmed = value.trim();
+  return trimmed || fallback;
+}
+
 export function registerClient(info: {
   username: string;
   userId: number;
@@ -96,7 +127,14 @@ export function registerClient(info: {
   transport: "ws" | "http";
   ws?: WebSocket;
 }): string {
-  const existing = info.sessionId ? findClientBySessionId(info.sessionId) : undefined;
+  const sessionId = normalizeSessionId(info.sessionId);
+  const username = normalizeText(info.username, "Unknown");
+  const userId = normalizeFiniteInt(info.userId);
+  const placeId = normalizeFiniteInt(info.placeId);
+  const jobId = typeof info.jobId === "string" ? info.jobId : "";
+  const placeName = normalizeText(info.placeName, "Unknown");
+
+  const existing = sessionId ? findClientBySessionId(sessionId) : undefined;
   if (existing) {
     // Two connectors in one Roblox session share a session id. Tell the older one it was
     // replaced so it stops, instead of reconnecting and kicking the newer one off in a loop.
@@ -111,13 +149,13 @@ export function registerClient(info: {
       }
     }
 
-    existing.pendingPollResolve?.(existing.transport === "http" && info.transport === "ws" ? [replacedNotice] : []);
-    existing.username = info.username;
-    existing.userId = info.userId;
-    existing.placeId = info.placeId;
-    existing.jobId = info.jobId;
-    existing.placeName = info.placeName;
-    existing.sessionId = info.sessionId;
+    existing.pendingPollResolve?.(existing.transport === "http" ? [replacedNotice] : []);
+    existing.username = username;
+    existing.userId = userId;
+    existing.placeId = placeId;
+    existing.jobId = jobId;
+    existing.placeName = placeName;
+    existing.sessionId = sessionId;
     existing.transport = info.transport;
     existing.ws = info.ws;
     existing.lastHttpPoll = Date.now();
@@ -128,7 +166,7 @@ export function registerClient(info: {
     }
 
     console.error(
-      `[Registry] Client refreshed: ${existing.clientId} (${info.username} @ ${info.placeName}, ${info.transport})`
+      `[Registry] Client refreshed: ${existing.clientId} (${username} @ ${placeName}, ${info.transport})`
     );
     return existing.clientId;
   }
@@ -136,12 +174,12 @@ export function registerClient(info: {
   const clientId = crypto.randomUUID();
   const entry: RobloxClient = {
     clientId,
-    sessionId: info.sessionId,
-    username: info.username,
-    userId: info.userId,
-    placeId: info.placeId,
-    jobId: info.jobId,
-    placeName: info.placeName,
+    sessionId,
+    username,
+    userId,
+    placeId,
+    jobId,
+    placeName,
     transport: info.transport,
     ws: info.ws,
     lastHttpPoll: Date.now(),
@@ -153,7 +191,7 @@ export function registerClient(info: {
     wsToClientId.set(info.ws, clientId);
   }
   console.error(
-    `[Registry] Client registered: ${clientId} (${info.username} @ ${info.placeName}, ${info.transport})`
+    `[Registry] Client registered: ${clientId} (${username} @ ${placeName}, ${info.transport})`
   );
   return clientId;
 }
@@ -202,6 +240,7 @@ export function formatActiveClientListForTool(): string {
 
 export function resolveTargetClient(clientId?: string): RobloxClient | null {
   if (clientId) {
+    if (parsePinnedPlaceId(clientId) !== null) return null;
     const entry = findUniqueClientByIdOrPrefix(clientId);
     if (!entry) return null;
     if (!isClientActive(entry)) return null;

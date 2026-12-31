@@ -5,6 +5,7 @@ import { compileCustomDecompilerWorkflow } from "./custom-workflow.js";
 import { withFileTransaction, writeJsonAtomic } from "../shared/atomic-json.js";
 
 export const DECOMPILER_PROVIDER_IDS = [
+  "sunberry",
   "builtin",
   "luaexpert",
   "shiny",
@@ -27,6 +28,7 @@ export interface DecompilerProviderInfo {
   bodyFormat:
     | "builtin"
     | "json-script"
+    | "fission-json"
     | "plain-base64"
     | "plain-bytecode"
     | "oracle-json"
@@ -88,12 +90,24 @@ let decompilerSettingsCache: { settings: DecompilerSettings; expiresAt: number }
 let decompilerSettingsLoadPromise: Promise<DecompilerSettings> | null = null;
 export const SHINY_LOCAL_ENDPOINT = "http://localhost:3000/luau/decompile";
 export const SHINY_HOSTED_ENDPOINT = "https://medal.upio.dev/decompile";
+export const SUNBERRY_DEFAULT_ENDPOINT = "http://localhost:3000/luau/decompile";
+export const FISSION_DEFAULT_ENDPOINT = "http://localhost:3001/decompile";
+export const LUA_EXPERT_DEFAULT_ENDPOINT = "https://api.lua.expert/v1/decompile";
+export const ORACLE_DEFAULT_ENDPOINT = "https://oracle.mshq.dev/v1/decompile";
 
 export const DECOMPILER_PROVIDER_INFO: DecompilerProviderInfo[] = [
   {
+    id: "sunberry",
+    label: "Sunberry",
+    description: "Local Sunberry v0.9.0+ HTTP server (POST /luau/decompile plain base64, Luau v14, zero-upload accurate decompiler).",
+    local: true,
+    requiresApiKey: false,
+    bodyFormat: "plain-base64",
+  },
+  {
     id: "builtin",
     label: "Built-in",
-    description: "Executor-provided decompile() function. Tried before network decompilers by default.",
+    description: "Executor-provided decompile() function. Local and private fallback right after Sunberry.",
     local: true,
     requiresApiKey: false,
     bodyFormat: "builtin",
@@ -101,7 +115,7 @@ export const DECOMPILER_PROVIDER_INFO: DecompilerProviderInfo[] = [
   {
     id: "luaexpert",
     label: "lua.expert",
-    description: "Remote lua.expert decompiler.",
+    description: "Remote lua.expert v1 decompiler (cloud fallback with optional type annotations).",
     local: false,
     requiresApiKey: false,
     bodyFormat: "json-script",
@@ -109,7 +123,7 @@ export const DECOMPILER_PROVIDER_INFO: DecompilerProviderInfo[] = [
   {
     id: "shiny",
     label: "Shiny",
-    description: "Shiny decompiler using either a local server or the hosted Medal Server endpoint.",
+    description: "Disabled by default (hosted Medal times out; local rocult/shiny is 404 and lacks Luau v14 support).",
     local: false,
     requiresApiKey: false,
     bodyFormat: "plain-base64",
@@ -117,7 +131,7 @@ export const DECOMPILER_PROVIDER_INFO: DecompilerProviderInfo[] = [
   {
     id: "oracle",
     label: "Oracle",
-    description: "Oracle API decompiler. Requires your Oracle key.",
+    description: "Oracle v1 API decompiler (Bearer token auth). Requires your Oracle key.",
     local: false,
     requiresApiKey: true,
     bodyFormat: "oracle-json",
@@ -125,7 +139,7 @@ export const DECOMPILER_PROVIDER_INFO: DecompilerProviderInfo[] = [
   {
     id: "konstant",
     label: "Konstant",
-    description: "Existing Konstant endpoint.",
+    description: "Disabled by default (endpoint redirects/fails TLS and rejects POST).",
     local: false,
     requiresApiKey: false,
     bodyFormat: "plain-bytecode",
@@ -133,10 +147,10 @@ export const DECOMPILER_PROVIDER_INFO: DecompilerProviderInfo[] = [
   {
     id: "fission",
     label: "Fission",
-    description: "Local Fission HTTP server endpoint.",
+    description: "Local Fission 1.1.0+ HTTP server (POST /decompile JSON with optional ir/cfg/ast/debug outputs).",
     local: true,
     requiresApiKey: false,
-    bodyFormat: "plain-base64",
+    bodyFormat: "fission-json",
   },
   {
     id: "custom",
@@ -149,6 +163,13 @@ export const DECOMPILER_PROVIDER_INFO: DecompilerProviderInfo[] = [
 ];
 
 const DEFAULT_PROVIDERS: Record<BuiltInDecompilerProviderId, DecompilerProviderSettings> = {
+  sunberry: {
+    enabled: true,
+    endpoint: SUNBERRY_DEFAULT_ENDPOINT,
+    apiKey: "",
+    version: null,
+    options: { core: "next" },
+  },
   builtin: {
     enabled: true,
     endpoint: "",
@@ -158,13 +179,13 @@ const DEFAULT_PROVIDERS: Record<BuiltInDecompilerProviderId, DecompilerProviderS
   },
   luaexpert: {
     enabled: true,
-    endpoint: "https://api.lua.expert/decompile",
+    endpoint: LUA_EXPERT_DEFAULT_ENDPOINT,
     apiKey: "",
     version: null,
-    options: {},
+    options: { emitTypeAnnotations: true },
   },
   shiny: {
-    enabled: true,
+    enabled: false,
     endpoint: SHINY_HOSTED_ENDPOINT,
     apiKey: "",
     version: null,
@@ -172,13 +193,13 @@ const DEFAULT_PROVIDERS: Record<BuiltInDecompilerProviderId, DecompilerProviderS
   },
   oracle: {
     enabled: false,
-    endpoint: "https://oracle.mshq.dev/decompile",
+    endpoint: ORACLE_DEFAULT_ENDPOINT,
     apiKey: "",
     version: null,
     options: {},
   },
   konstant: {
-    enabled: true,
+    enabled: false,
     endpoint: "http://api.plusgiant5.com/konstant/decompile",
     apiKey: "",
     version: null,
@@ -186,10 +207,10 @@ const DEFAULT_PROVIDERS: Record<BuiltInDecompilerProviderId, DecompilerProviderS
   },
   fission: {
     enabled: false,
-    endpoint: "http://localhost:3001/luau/decompile",
+    endpoint: FISSION_DEFAULT_ENDPOINT,
     apiKey: "",
     version: null,
-    options: {},
+    options: { mode: "roblox", stripFissionBanners: true },
   },
   custom: {
     enabled: false,
@@ -210,10 +231,11 @@ const DEFAULT_PROVIDERS: Record<BuiltInDecompilerProviderId, DecompilerProviderS
 };
 
 export const DEFAULT_PROVIDER_TIMEOUTS_MS: Record<string, number> = {
+  sunberry: 6000,
   builtin: 8000,
   luaexpert: 10000,
   shiny: 6000,
-  oracle: 15000,
+  oracle: 20000,
   konstant: 10000,
   fission: 6000,
   custom: 10000,
@@ -231,7 +253,7 @@ export const DEFAULT_DECOMPILER_RUNTIME_SETTINGS: DecompilerRuntimeSettings = {
 };
 
 export const DEFAULT_DECOMPILER_SETTINGS: DecompilerSettings = {
-  providerOrder: ["builtin", "luaexpert", "shiny", "oracle", "konstant", "fission", "custom"],
+  providerOrder: ["sunberry", "builtin", "luaexpert", "fission", "oracle", "shiny", "konstant", "custom"],
   providers: DEFAULT_PROVIDERS,
   runtime: DEFAULT_DECOMPILER_RUNTIME_SETTINGS,
 };
@@ -312,10 +334,22 @@ function normalizeEndpoint(value: unknown, fallback: string): string {
   }
 }
 
+function maskApiKey(key: string): string {
+  if (!key) return "";
+  if (key.length <= 7) return "•".repeat(key.length);
+  return `•••${key.slice(-4)}`;
+}
+
 function normalizeApiKey(value: unknown, fallback: string): string {
   if (typeof value !== "string") return fallback;
   const key = value.trim();
-  return key.startsWith("••") ? fallback : key;
+  if (key === "") return "";
+  if (key.startsWith("••")) return fallback;
+  if (fallback && key === maskApiKey(fallback)) return fallback;
+  if (fallback && fallback.length > 7 && key === `${fallback.slice(0, 3)}...${fallback.slice(-4)}`) {
+    return fallback;
+  }
+  return key;
 }
 
 function normalizeVersion(value: unknown, fallback: number | null): number | null {
@@ -440,9 +474,28 @@ function normalizeShinyMode(provider: DecompilerProviderSettings): "local" | "ho
 
 function withShinyMode(
   provider: DecompilerProviderSettings,
-  mode = normalizeShinyMode(provider)
+  mode = normalizeShinyMode(provider),
+  previousMode?: "local" | "hosted",
+  rawEndpoint?: unknown
 ): DecompilerProviderSettings {
-  const endpoint = provider.endpoint || (mode === "hosted" ? SHINY_HOSTED_ENDPOINT : SHINY_LOCAL_ENDPOINT);
+  const explicitEndpoint = typeof rawEndpoint === "string" ? rawEndpoint.trim() : "";
+  let endpoint = provider.endpoint;
+  if (
+    previousMode === "hosted" &&
+    mode === "local" &&
+    (!explicitEndpoint || endpoint === SHINY_HOSTED_ENDPOINT)
+  ) {
+    endpoint = SHINY_LOCAL_ENDPOINT;
+  } else if (
+    previousMode === "local" &&
+    mode === "hosted" &&
+    (!explicitEndpoint || endpoint === SHINY_LOCAL_ENDPOINT)
+  ) {
+    endpoint = SHINY_HOSTED_ENDPOINT;
+  }
+  if (!endpoint) {
+    endpoint = mode === "hosted" ? SHINY_HOSTED_ENDPOINT : SHINY_LOCAL_ENDPOINT;
+  }
   return {
     ...provider,
     endpoint,
@@ -501,7 +554,23 @@ function normalizeSettings(value: unknown, fallback: DecompilerSettings): Decomp
       return [id, normalizeProvider(id, inputProviders[id], fallbackProvider)];
     })
   );
-  providers.shiny = withShinyMode(providers.shiny);
+  if (providers.fission && typeof providers.fission.options.stripFissionBanners !== "boolean") {
+    providers.fission = {
+      ...providers.fission,
+      options: {
+        ...providers.fission.options,
+        stripFissionBanners: true,
+      },
+    };
+  }
+  const inputShiny = isObject(inputProviders.shiny) ? inputProviders.shiny : undefined;
+  const fallbackShinyMode = fallback.providers.shiny ? normalizeShinyMode(fallback.providers.shiny) : undefined;
+  providers.shiny = withShinyMode(
+    providers.shiny,
+    normalizeShinyMode(providers.shiny),
+    fallbackShinyMode,
+    inputShiny?.endpoint
+  );
 
   if (isObject(inputProviders.medal)) {
     const hasExplicitShiny = isObject(inputProviders.shiny);
@@ -585,7 +654,22 @@ export async function loadDecompilerSettings(): Promise<DecompilerSettings> {
     decompilerSettingsLoadPromise = (async () => {
       try {
         const raw = await fs.readFile(DECOMPILER_SETTINGS_PATH, "utf8");
-        return normalizeSettings(JSON.parse(raw), DEFAULT_DECOMPILER_SETTINGS);
+        try {
+          return normalizeSettings(JSON.parse(raw), DEFAULT_DECOMPILER_SETTINGS);
+        } catch (parseError) {
+          const backupPath = `${DECOMPILER_SETTINGS_PATH}.corrupt.${Date.now()}`;
+          try {
+            await fs.rename(DECOMPILER_SETTINGS_PATH, backupPath);
+            console.warn(
+              `[Decompiler] Corrupt settings backed up to ${backupPath}: ${String(parseError)}`
+            );
+          } catch (backupError) {
+            console.warn(
+              `[Decompiler] Corrupt settings could not be backed up (${String(parseError)}): ${String(backupError)}`
+            );
+          }
+          return cloneSettings(DEFAULT_DECOMPILER_SETTINGS);
+        }
       } catch (error) {
         const code = (error as NodeJS.ErrnoException).code;
         if (code === "ENOENT") return cloneSettings(DEFAULT_DECOMPILER_SETTINGS);
@@ -639,7 +723,7 @@ export function toPublicDecompilerSettings(
           version: provider.version,
           options: provider.options,
           apiKeySet: key.length > 0,
-          apiKeyMasked: key ? `${key.slice(0, 3)}...${key.slice(-4)}` : "",
+          apiKeyMasked: maskApiKey(key),
         },
       ];
     })

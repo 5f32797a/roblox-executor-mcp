@@ -10,6 +10,7 @@ function FailedResync.new(pipeline, options)
         intervalSeconds = options.IntervalSeconds or 30,
         maxDelaySeconds = options.MaxDelaySeconds or 300,
         batchSize = options.BatchSize or 8,
+        isCurrentConnector = options.IsCurrentConnector or function() return true end,
         thread = nil,
     }, FailedResync)
 end
@@ -73,10 +74,12 @@ end
 function FailedResync:Start(onTick)
     if self.thread then return end
     self.thread = self.taskLibrary.spawn(function()
-        while true do
+        while self.isCurrentConnector() do
             self.taskLibrary.wait(self.intervalSeconds)
+            if not self.isCurrentConnector() then break end
             pcall(onTick)
         end
+        self.thread = nil
     end)
 end
 

@@ -21,7 +21,7 @@ const LATEST_RELEASE = "latest";
 const PORT_SCAN_LIMIT = 40;
 const BRIDGE_HOST_ENDPOINT_TOKEN = "{{BridgeHost}}";
 
-type SetupProviderId = Extract<DecompilerProviderId, "shiny" | "fission">;
+type SetupProviderId = Extract<DecompilerProviderId, "sunberry" | "shiny" | "fission">;
 
 interface ProviderRuntime {
   provider: SetupProviderId;
@@ -145,12 +145,19 @@ async function waitForHttpReady(url: string, timeoutMs = 8000): Promise<boolean>
   return false;
 }
 
-function decompilerEndpoint(port: number): string {
-  return `http://localhost:${port}/luau/decompile`;
+const SHINY_UNAVAILABLE_ERROR =
+  "Shiny local setup is unavailable: upstream rocult/shiny returns HTTP 404, and AZYsGithub/shiny v0.1.1 lacks Luau bytecode v14 support. Use Fission, built-in decompile, or lua.expert instead.";
+
+function decompilerEndpoint(port: number, provider: SetupProviderId = "fission"): string {
+  return provider === "fission"
+    ? `http://localhost:${port}/decompile`
+    : `http://localhost:${port}/luau/decompile`;
 }
 
-function localStatusUrl(port: number): string {
-  return `http://127.0.0.1:${port}/`;
+function localStatusUrl(port: number, provider: SetupProviderId = "fission"): string {
+  return provider === "fission"
+    ? `http://127.0.0.1:${port}/health`
+    : `http://127.0.0.1:${port}/`;
 }
 
 function localPortAvailable(port: number): Promise<boolean> {
@@ -189,20 +196,21 @@ async function findLocalPort(preferredPort: number, logs: string[]): Promise<num
   throw new Error(`No available localhost port found from ${preferredPort} to ${preferredPort + PORT_SCAN_LIMIT - 1}.`);
 }
 
-function shinyAsset(): { name: string; url: string } | null {
-  const baseUrl = "https://github.com/rocult/shiny/releases/latest/download";
+function sunberryAsset(): { name: string; url: string } | null {
+  const baseUrl = "https://github.com/Scrensayol/sunberry/releases/latest/download";
   if (process.platform === "win32" && process.arch === "x64") {
-    return { name: "medal-x86_64.exe", url: `${baseUrl}/medal-x86_64.exe` };
+    return { name: "sunberry-x86_64.exe", url: `${baseUrl}/sunberry-x86_64.exe` };
   }
   if (process.platform === "linux" && process.arch === "x64") {
-    return { name: "medal-x86_64-linux-musl", url: `${baseUrl}/medal-x86_64-linux-musl` };
+    return { name: "sunberry-x86_64-linux-musl", url: `${baseUrl}/sunberry-x86_64-linux-musl` };
   }
-  if (process.platform === "darwin" && process.arch === "arm64") {
-    return { name: "medal-aarch64-macos", url: `${baseUrl}/medal-aarch64-macos` };
+  if (process.platform === "linux" && process.arch === "arm64") {
+    return { name: "sunberry-linux-arm64-universal", url: `${baseUrl}/sunberry-linux-arm64-universal` };
   }
-  if (process.platform === "darwin" && process.arch === "x64") {
-    return { name: "medal-x86_64-macos", url: `${baseUrl}/medal-x86_64-macos` };
-  }
+  return null;
+}
+
+function shinyAsset(): { name: string; url: string } | null {
   return null;
 }
 
@@ -224,22 +232,40 @@ function fissionAsset(): { name: string; url: string } | null {
 }
 
 function runtimeForProvider(provider: SetupProviderId): ProviderRuntime {
-  const preferredPort = provider === "shiny" ? 3000 : 3001;
+  const preferredPort = provider === "fission" ? 3001 : 3000;
   const installPath = path.join(SETUP_ROOT, provider, LATEST_RELEASE);
-  const asset = provider === "shiny" ? shinyAsset() : fissionAsset();
+  const asset =
+    provider === "sunberry"
+      ? sunberryAsset()
+      : provider === "shiny"
+        ? shinyAsset()
+        : fissionAsset();
   return {
     provider,
     preferredPort,
     installPath,
     binaryPath: asset ? path.join(installPath, asset.name) : null,
-    logPath: path.join(installPath, provider === "shiny" ? "shiny-server.log" : "fission-server.log"),
-    endpoint: decompilerEndpoint,
-    args: (port) => (provider === "shiny" ? ["serve", "--port", String(port)] : ["--port", String(port)]),
-    unsupportedError: asset
-      ? undefined
-      : provider === "shiny"
-        ? `Shiny latest release does not publish a binary for ${process.platform}/${process.arch}.`
-        : `Fission latest release does not publish a server binary for ${process.platform}/${process.arch}.`,
+    logPath: path.join(
+      installPath,
+      provider === "sunberry"
+        ? "sunberry-server.log"
+        : provider === "shiny"
+          ? "shiny-server.log"
+          : "fission-server.log"
+    ),
+    endpoint: (port) => decompilerEndpoint(port, provider),
+    args: (port) =>
+      provider === "sunberry" || provider === "shiny"
+        ? ["serve", "--port", String(port)]
+        : ["--port", String(port)],
+    unsupportedError:
+      provider === "shiny"
+        ? SHINY_UNAVAILABLE_ERROR
+        : asset
+          ? undefined
+          : provider === "sunberry"
+            ? `Sunberry latest release does not publish a binary for ${process.platform}/${process.arch}.`
+            : `Fission latest release does not publish a server binary for ${process.platform}/${process.arch}.`,
   };
 }
 
@@ -323,6 +349,7 @@ async function readInstallState(): Promise<DecompilerInstallState> {
     return {
       version: 1,
       providers: {
+        sunberry: validInstallRecord("sunberry", providers.sunberry) ?? undefined,
         shiny: validInstallRecord("shiny", providers.shiny) ?? undefined,
         fission: validInstallRecord("fission", providers.fission) ?? undefined,
       },
@@ -401,12 +428,12 @@ function endpointPreference(
   if (!port) {
     return {
       endpoint: configuredEndpoint,
-      error: `${provider === "shiny" ? "Shiny" : "Fission"} setup can only start localhost endpoints. Change the endpoint to localhost or use the hosted/remote server as-is.`,
+      error: `${provider === "sunberry" ? "Sunberry" : provider === "shiny" ? "Shiny" : "Fission"} setup can only start localhost endpoints. Change the endpoint to localhost or use the hosted/remote server as-is.`,
     };
   }
 
   return {
-    endpoint: decompilerEndpoint(port),
+    endpoint: decompilerEndpoint(port, provider),
     port,
   };
 }
@@ -434,14 +461,19 @@ async function setupStatusForProvider(
   configuredEndpoint?: string
 ): Promise<SetupStatusResponse> {
   const runtime = runtimeForProvider(provider);
-  const asset = provider === "shiny" ? shinyAsset() : fissionAsset();
+  const asset =
+    provider === "sunberry"
+      ? sunberryAsset()
+      : provider === "shiny"
+        ? shinyAsset()
+        : fissionAsset();
   const installRecord = await readInstallRecord(provider);
   const preferredEndpoint = configuredEndpoint || installRecord?.endpoint || runtime.endpoint(runtime.preferredPort);
   const port = loopbackPortFromEndpoint(preferredEndpoint, installRecord?.port ?? runtime.preferredPort);
   const endpoint = port ? runtime.endpoint(port) : preferredEndpoint;
   const binaryPath = installRecord?.binaryPath ?? runtime.binaryPath;
   const binaryExists = binaryPath ? await pathExists(binaryPath) : false;
-  const serverRunning = port ? await httpReady(localStatusUrl(port)) : false;
+  const serverRunning = port ? await httpReady(localStatusUrl(port, provider)) : false;
 
   return {
     ok: true,
@@ -476,9 +508,9 @@ async function chooseSetupPort(options: {
 
   const explicitPort = preferred.port;
   if (explicitPort) {
-    const statusUrl = localStatusUrl(explicitPort);
+    const statusUrl = localStatusUrl(explicitPort, options.provider);
     if (isInstalled && await httpReady(statusUrl)) {
-      options.logs.push(`Existing ${options.provider} install record is already running at ${decompilerEndpoint(explicitPort)}.`);
+      options.logs.push(`Existing ${options.provider} install record is already running at ${decompilerEndpoint(explicitPort, options.provider)}.`);
       options.logs.push("Not starting another copy.");
       return { ok: true, port: explicitPort, alreadyRunning: true };
     }
@@ -499,7 +531,7 @@ async function chooseSetupPort(options: {
     if (!portIsAvailable) {
       return {
         ok: false,
-        endpoint: decompilerEndpoint(explicitPort),
+        endpoint: decompilerEndpoint(explicitPort, options.provider),
         error: `Port ${explicitPort} is already in use, but the existing local ${options.provider} server did not answer. Stop that process or change the endpoint before running setup again.`,
       };
     }
@@ -511,15 +543,15 @@ async function chooseSetupPort(options: {
   }
 
   if (isInstalled) {
-    if (await httpReady(localStatusUrl(options.preferredPort))) {
-      options.logs.push(`Existing ${options.provider} install record is already running at ${decompilerEndpoint(options.preferredPort)}.`);
+    if (await httpReady(localStatusUrl(options.preferredPort, options.provider))) {
+      options.logs.push(`Existing ${options.provider} install record is already running at ${decompilerEndpoint(options.preferredPort, options.provider)}.`);
       options.logs.push("Not starting another copy.");
       return { ok: true, port: options.preferredPort, alreadyRunning: true };
     }
     if (!(await localPortAvailable(options.preferredPort))) {
       return {
         ok: false,
-        endpoint: decompilerEndpoint(options.preferredPort),
+        endpoint: decompilerEndpoint(options.preferredPort, options.provider),
         error: `Port ${options.preferredPort} is already in use. Stop the existing process or change the endpoint before running setup again.`,
       };
     }
@@ -557,7 +589,20 @@ export async function ensureLocalDecompilerProviderRunning(
     };
   }
 
-  if (await httpReady(localStatusUrl(port))) {
+  if (provider === "shiny") {
+    return {
+      ok: false,
+      provider,
+      endpoint,
+      repoPath: installRecord?.installPath ?? runtime.installPath,
+      binaryPath: null,
+      logPath: installRecord?.logPath ?? runtime.logPath,
+      started: false,
+      error: SHINY_UNAVAILABLE_ERROR,
+    };
+  }
+
+  if (await httpReady(localStatusUrl(port, provider))) {
     return {
       ok: true,
       provider,
@@ -611,13 +656,13 @@ export async function ensureLocalDecompilerProviderRunning(
 
   const args = runtime.args(port);
   startManagedLocalProvider({
-    provider,
+    provider: provider === "sunberry" ? "shiny" : provider,
     file: installRecord.binaryPath,
     args,
     cwd: installRecord.installPath,
     logPath: installRecord.logPath,
   });
-  const ready = await waitForHttpReady(localStatusUrl(port));
+  const ready = await waitForHttpReady(localStatusUrl(port, provider));
   return {
     ok: ready,
     provider,
@@ -628,7 +673,7 @@ export async function ensureLocalDecompilerProviderRunning(
     logPath: installRecord.logPath,
     alreadyRunning: false,
     started: ready,
-    error: ready ? null : `${provider === "shiny" ? "Shiny" : "Fission"} is installed, but the local server did not answer on port ${port}. Check ${installRecord.logPath}.`,
+    error: ready ? null : `${provider === "sunberry" ? "Sunberry" : "Fission"} is installed, but the local server did not answer on port ${port}. Check ${installRecord.logPath}.`,
   };
 }
 
@@ -637,7 +682,7 @@ export async function ensureConfiguredLocalDecompilerProvidersRunning(
 ): Promise<SetupResponse[]> {
   const results: SetupResponse[] = [];
   for (const id of settings.providerOrder) {
-    if (id !== "shiny" && id !== "fission") continue;
+    if (id !== "sunberry" && id !== "shiny" && id !== "fission") continue;
 
     const provider = settings.providers[id];
     if (!provider?.enabled) continue;
@@ -647,7 +692,9 @@ export async function ensureConfiguredLocalDecompilerProvidersRunning(
       if (mode !== "local") continue;
     }
 
-    const endpoint = provider.endpoint || (id === "shiny" ? SHINY_LOCAL_ENDPOINT : decompilerEndpoint(3001));
+    const endpoint =
+      provider.endpoint ||
+      (id === "fission" ? decompilerEndpoint(3001, "fission") : SHINY_LOCAL_ENDPOINT);
     const result = await ensureLocalDecompilerProviderRunning(id, endpoint);
     results.push(result);
     if (!result.ok) {
@@ -666,7 +713,7 @@ export async function GET(req: IncomingMessage, res: ServerResponse, url: URL): 
   const provider = url.searchParams.get("provider");
   const endpoint = normalizeSetupEndpoint(url.searchParams.get("endpoint"));
 
-  if (provider === "shiny" || provider === "fission") {
+  if (provider === "sunberry" || provider === "shiny" || provider === "fission") {
     const result = await setupStatusForProvider(
       provider,
       await configuredEndpointForProvider(provider, endpoint)
@@ -732,14 +779,14 @@ function downloadFile(url: string, target: string): Promise<void> {
   });
 }
 
-async function setupShiny(configuredEndpoint?: string): Promise<SetupResponse> {
-  const provider: SetupProviderId = "shiny";
+async function setupSunberry(configuredEndpoint?: string): Promise<SetupResponse> {
+  const provider: SetupProviderId = "sunberry";
   const logs: string[] = [];
   const runtime = runtimeForProvider(provider);
   const preferredPort = runtime.preferredPort;
   const installPath = runtime.installPath;
-  const fallbackEndpoint = decompilerEndpoint(preferredPort);
-  const asset = shinyAsset();
+  const fallbackEndpoint = decompilerEndpoint(preferredPort, provider);
+  const asset = sunberryAsset();
   if (!asset) {
     return {
       ok: false,
@@ -747,7 +794,7 @@ async function setupShiny(configuredEndpoint?: string): Promise<SetupResponse> {
       endpoint: fallbackEndpoint,
       repoPath: installPath,
       output: "",
-      error: `Shiny latest release does not publish a binary for ${process.platform}/${process.arch}.`,
+      error: runtime.unsupportedError ?? `Sunberry latest release does not publish a binary for ${process.platform}/${process.arch}.`,
     };
   }
 
@@ -757,7 +804,7 @@ async function setupShiny(configuredEndpoint?: string): Promise<SetupResponse> {
   let activeBinaryPath = binaryPath;
   let downloadSucceeded = false;
 
-  if (installRecord) logs.push(`Existing Shiny install record found at ${DECOMPILER_INSTALLS_PATH}`);
+  if (installRecord) logs.push(`Existing Sunberry install record found at ${DECOMPILER_INSTALLS_PATH}`);
   logs.push(`Downloading ${asset.url}`);
   try {
     await downloadFile(asset.url, binaryPath);
@@ -772,10 +819,10 @@ async function setupShiny(configuredEndpoint?: string): Promise<SetupResponse> {
         repoPath: installPath,
         binaryPath,
         output: logs.join("\n\n"),
-        error: error instanceof Error ? error.message : "Failed to download Shiny release asset.",
+        error: error instanceof Error ? error.message : "Failed to download Sunberry release asset.",
       };
     }
-    const message = error instanceof Error ? error.message : "Failed to download Shiny release asset.";
+    const message = error instanceof Error ? error.message : "Failed to download Sunberry release asset.";
     logs.push(`Download failed: ${message}`);
     logs.push(`Using manifest install ${installRecord.binaryPath}`);
     activeBinaryPath = installRecord.binaryPath;
@@ -797,7 +844,7 @@ async function setupShiny(configuredEndpoint?: string): Promise<SetupResponse> {
           runtime,
           asset,
           binaryPath: activeBinaryPath,
-          endpoint: decompilerEndpoint(recordPort),
+          endpoint: decompilerEndpoint(recordPort, provider),
           port: recordPort,
           previous: installRecord,
         })
@@ -815,9 +862,9 @@ async function setupShiny(configuredEndpoint?: string): Promise<SetupResponse> {
   }
 
   const port = portChoice.port;
-  const endpoint = decompilerEndpoint(port);
-  const statusUrl = localStatusUrl(port);
-  const args = ["serve", "--port", String(port)];
+  const endpoint = decompilerEndpoint(port, provider);
+  const statusUrl = localStatusUrl(port, provider);
+  const args = runtime.args(port);
   const nextRecord = downloadSucceeded
     ? installRecordForRuntime({ provider, runtime, asset, binaryPath: activeBinaryPath, endpoint, port, previous: installRecord })
     : installRecord
@@ -853,7 +900,7 @@ async function setupShiny(configuredEndpoint?: string): Promise<SetupResponse> {
     };
   }
 
-  startManagedLocalProvider({ provider, file: activeBinaryPath, args, cwd: installPath, logPath });
+  startManagedLocalProvider({ provider: "shiny", file: activeBinaryPath, args, cwd: installPath, logPath });
   const ready = await waitForHttpReady(statusUrl);
   if (nextRecord) await writeInstallRecord(nextRecord);
   return {
@@ -867,7 +914,20 @@ async function setupShiny(configuredEndpoint?: string): Promise<SetupResponse> {
     alreadyRunning: false,
     started: ready,
     output: logs.join("\n\n"),
-    error: ready ? null : `Shiny downloaded, but the local server did not answer on port ${port}. Check ${logPath}.`,
+    error: ready ? null : `Sunberry downloaded, but the local server did not answer on port ${port}. Check ${logPath}.`,
+  };
+}
+
+async function setupShiny(_configuredEndpoint?: string): Promise<SetupResponse> {
+  const provider: SetupProviderId = "shiny";
+  const runtime = runtimeForProvider(provider);
+  return {
+    ok: false,
+    provider,
+    endpoint: decompilerEndpoint(runtime.preferredPort, provider),
+    repoPath: runtime.installPath,
+    output: "",
+    error: SHINY_UNAVAILABLE_ERROR,
   };
 }
 
@@ -877,7 +937,7 @@ async function setupFission(configuredEndpoint?: string): Promise<SetupResponse>
   const runtime = runtimeForProvider(provider);
   const preferredPort = runtime.preferredPort;
   const installPath = runtime.installPath;
-  const fallbackEndpoint = decompilerEndpoint(preferredPort);
+  const fallbackEndpoint = decompilerEndpoint(preferredPort, provider);
   const asset = fissionAsset();
   if (!asset) {
     return {
@@ -936,7 +996,7 @@ async function setupFission(configuredEndpoint?: string): Promise<SetupResponse>
           runtime,
           asset,
           binaryPath: activeBinaryPath,
-          endpoint: decompilerEndpoint(recordPort),
+          endpoint: decompilerEndpoint(recordPort, provider),
           port: recordPort,
           previous: installRecord,
         })
@@ -954,8 +1014,8 @@ async function setupFission(configuredEndpoint?: string): Promise<SetupResponse>
   }
 
   const port = portChoice.port;
-  const endpoint = decompilerEndpoint(port);
-  const statusUrl = localStatusUrl(port);
+  const endpoint = decompilerEndpoint(port, provider);
+  const statusUrl = localStatusUrl(port, provider);
   const args = ["--port", String(port)];
   const nextRecord = downloadSucceeded
     ? installRecordForRuntime({ provider, runtime, asset, binaryPath: activeBinaryPath, endpoint, port, previous: installRecord })
@@ -1021,6 +1081,12 @@ export async function POST(req: IncomingMessage, res: ServerResponse): Promise<v
     body = await readJsonBody(req);
   } catch {
     json(res, 400, { error: "Invalid JSON body." });
+    return;
+  }
+
+  if (body.provider === "sunberry") {
+    const result = await setupSunberry(await configuredEndpointForProvider("sunberry", body.endpoint));
+    json(res, result.ok ? 200 : 500, result);
     return;
   }
 

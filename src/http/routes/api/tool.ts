@@ -37,13 +37,43 @@ interface ToolRequest {
 const DEFAULT_SCRIPT_MAX_LINES = 80;
 const HARD_SCRIPT_MAX_LINES = 2000;
 
+const READ_ONLY_OR_INDEX_TYPES = new Set([
+  "script-grep",
+  "semantic-search",
+  "get-script-content",
+  "start-script-mapping",
+  "search-instances",
+  "get-console-output",
+  "get-descendants-tree",
+  "get-game-info",
+]);
+
+function describeEmptyScriptIndex(index: {
+  mappingDisabled?: boolean;
+  hasFinishedMapping: boolean;
+  processedSources: number;
+  sourcesToMap: number;
+  skippedSources: number;
+}): string {
+  if (index.mappingDisabled) {
+    return "Script sync is disabled for this client. Click Start Sync to begin indexing scripts.";
+  }
+  if (index.hasFinishedMapping && index.sourcesToMap === 0) {
+    return "Script sync finished with 0 scripts discovered in this place.";
+  }
+  if (index.hasFinishedMapping && index.sourcesToMap > 0) {
+    return `Script sync finished with 0/${index.sourcesToMap} scripts uploaded (${index.skippedSources} skipped).`;
+  }
+  return `No script sources have been received yet (${index.processedSources}/${index.sourcesToMap} processed). Sync is running; try again shortly.`;
+}
+
 function jsonOk(res: ServerResponse, data: unknown): void {
-  res.writeHead(200, { "Content-Type": "application/json" });
+  res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
   res.end(JSON.stringify(data));
 }
 
 function jsonErr(res: ServerResponse, error: string): void {
-  res.writeHead(200, { "Content-Type": "application/json" });
+  res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
   res.end(JSON.stringify({ error }));
 }
 
@@ -131,8 +161,16 @@ export async function POST(req: IncomingMessage, res: ServerResponse): Promise<v
     const target = resolveTargetClient(clientId);
     if (!target) return jsonErr(res, "No active client found.");
 
-    // Set active client for this request
-    if (clientId) setActiveClientId(target.clientId);
+    // Avoid mutating the global active client on read-only dashboard inspection or indexing calls.
+    if (clientId && !READ_ONLY_OR_INDEX_TYPES.has(type)) setActiveClientId(target.clientId);
+
+    // ── Start Script Mapping (explicit dashboard action) ───────────────────────
+    if (type === "start-script-mapping") {
+      const callId = SendArbitraryDataToClient("start-script-mapping", {}, undefined, target.clientId);
+      if (!callId) return jsonErr(res, "Failed to dispatch script sync request to client.");
+      if (callId === "INVALID_CLIENT") return jsonErr(res, "Invalid client.");
+      return jsonOk(res, { result: "Script sync requested." });
+    }
 
     // ── Script Grep (server-side search) ──────────────────────────────────────
     if (type === "script-grep") {
@@ -148,7 +186,7 @@ export async function POST(req: IncomingMessage, res: ServerResponse): Promise<v
       const mappingMessage = startScriptMappingIfNeeded(target.clientId, index);
       if (mappingMessage) return jsonErr(res, mappingMessage);
       if (index.scripts.length === 0) {
-        return jsonErr(res, `No script sources have been received yet (${index.processedSources}/${index.sourcesToMap} processed). Indexing is running; try again shortly.`);
+        return jsonErr(res, describeEmptyScriptIndex(index));
       }
 
       const literal = params.literal === true;
@@ -229,7 +267,7 @@ export async function POST(req: IncomingMessage, res: ServerResponse): Promise<v
       const semanticMappingMessage = startScriptMappingIfNeeded(target.clientId, index);
       if (semanticMappingMessage) return jsonErr(res, semanticMappingMessage);
       if (index.scripts.length === 0) {
-        return jsonErr(res, `No script sources have been received yet (${index.processedSources}/${index.sourcesToMap} processed). Indexing is running; try again shortly.`);
+        return jsonErr(res, describeEmptyScriptIndex(index));
       }
 
       const settings = await loadSemanticSettings();

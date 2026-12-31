@@ -177,9 +177,12 @@ function RemoteSpy:InstallNamecallHook()
         -- Mark the thread so the function hooks below skip the same call.
         local thread = coroutine.running()
         spy.InNamecall[thread] = true
-        local results = table.pack(original(instance, ...))
+        local results = table.pack(pcall(original, instance, ...))
         spy.InNamecall[thread] = nil
-        return table.unpack(results, 1, results.n)
+        if not results[1] then
+            error(results[2], 0)
+        end
+        return table.unpack(results, 2, results.n)
     end
 
     local hookmetamethod = self.Lookup("hookmetamethod")
@@ -231,7 +234,10 @@ function RemoteSpy:InstallFunctionHooks()
 
     for class, method in OUTGOING_METHODS do
         local okFn, fn = pcall(function()
-            return self.InstanceNew(class)[method]
+            local temp = self.InstanceNew(class)
+            local target = temp[method]
+            pcall(function() temp:Destroy() end)
+            return target
         end)
         if not okFn or type(fn) ~= "function" or hooked[fn] then continue end
         hooked[fn] = true
@@ -262,12 +268,19 @@ function RemoteSpy:ApplyIncomingBlock(instance)
     local name = self:SafeIndex(instance, "Name") or "?"
     local shouldBlock = self.BlockRules.Incoming[name] == true
     watch.Disabled = watch.Disabled or {}
+    local disabledSet = {}
+    for _, existing in watch.Disabled do
+        disabledSet[existing] = true
+    end
     local ok = pcall(function()
         if shouldBlock then
             for _, connection in getconnections(instance.OnClientEvent) do
                 if connection.Function == watch.Handler then continue end
                 connection:Disable()
-                table.insert(watch.Disabled, connection)
+                if not disabledSet[connection] then
+                    disabledSet[connection] = true
+                    table.insert(watch.Disabled, connection)
+                end
             end
         else
             -- Some executors (Athena) drop disabled connections from getconnections, so

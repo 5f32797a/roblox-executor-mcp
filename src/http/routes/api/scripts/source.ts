@@ -2,10 +2,10 @@ import type { IncomingMessage, ServerResponse } from "http";
 import { getActiveClients } from "../../../../bridge/handlers/shared/registry.js";
 import {
   getScriptSourceIndex,
-  upsertScriptSources,
+  updateExistingScriptSource,
   type ScriptSourceStoreIdentity,
 } from "../../../../bridge/handlers/shared/script-source-store.js";
-import { readJsonBody } from "../../../body.js";
+import { PayloadTooLargeError, readJsonBody } from "../../../body.js";
 
 export function GET(req: IncomingMessage, res: ServerResponse, url: URL): void {
   const clientId = url.searchParams.get("clientId");
@@ -28,6 +28,7 @@ export function GET(req: IncomingMessage, res: ServerResponse, url: URL): void {
     clientId: client.clientId,
     placeId: client.placeId,
     jobId: client.jobId,
+    placeName: client.placeName,
   };
 
   const index = getScriptSourceIndex(identity);
@@ -55,7 +56,12 @@ export async function PUT(req: IncomingMessage, res: ServerResponse): Promise<vo
   let body: { clientId?: string; debugId?: string; source?: string };
   try {
     body = await readJsonBody(req);
-  } catch {
+  } catch (err) {
+    if (err instanceof PayloadTooLargeError) {
+      res.writeHead(413, { "Content-Type": "application/json", Connection: "close" });
+      res.end(JSON.stringify({ error: err.message }));
+      return;
+    }
     res.writeHead(400, { "Content-Type": "application/json" });
     res.end(JSON.stringify({ error: "Invalid JSON body" }));
     return;
@@ -80,21 +86,15 @@ export async function PUT(req: IncomingMessage, res: ServerResponse): Promise<vo
     clientId: client.clientId,
     placeId: client.placeId,
     jobId: client.jobId,
+    placeName: client.placeName,
   };
 
-  // Look up the existing script to get its path
-  const currentIndex = getScriptSourceIndex(identity);
-  const existing = currentIndex.scripts.find((s) => s.debugId === debugId);
-
-  if (!existing) {
+  const result = updateExistingScriptSource(identity, debugId, source);
+  if (!result.ok) {
     res.writeHead(404, { "Content-Type": "application/json" });
     res.end(JSON.stringify({ error: "Script not found" }));
     return;
   }
-
-  upsertScriptSources(identity, {
-    scripts: [{ debugId, path: existing.path, source }],
-  });
 
   const lines = source.split("\n");
 
@@ -102,9 +102,9 @@ export async function PUT(req: IncomingMessage, res: ServerResponse): Promise<vo
   res.end(
     JSON.stringify({
       debugId,
-      path: existing.path,
+      path: result.script.path,
       lines: lines.length,
-      bytes: source.length,
+      bytes: Buffer.byteLength(source, "utf8"),
     })
   );
 }

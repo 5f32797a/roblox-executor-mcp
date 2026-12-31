@@ -3,6 +3,7 @@ import { getClientById } from "../../bridge/handlers/shared/registry.js";
 import { HTTP_POLL_TIMEOUT } from "../../config.js";
 
 function sendCommands(res: ServerResponse, commands: string[]): void {
+  if (res.writableEnded || res.destroyed) return;
   res.writeHead(200, { "Content-Type": "application/json" });
   res.end("[" + commands.join(",") + "]");
 }
@@ -19,6 +20,12 @@ export function GET(req: IncomingMessage, res: ServerResponse, url: URL): void {
   if (!client) {
     res.writeHead(404);
     res.end("Unknown clientId");
+    return;
+  }
+
+  if (client.transport !== "http") {
+    res.writeHead(409);
+    res.end("Client is not using HTTP transport");
     return;
   }
 
@@ -40,6 +47,8 @@ export function GET(req: IncomingMessage, res: ServerResponse, url: URL): void {
     clearTimeout(timer);
     if (client.pendingPollResolve === finish) client.pendingPollResolve = null;
 
+    if (res.writableEnded || res.destroyed) return;
+
     if (commands.length === 0) {
       res.writeHead(204);
       res.end();
@@ -52,10 +61,13 @@ export function GET(req: IncomingMessage, res: ServerResponse, url: URL): void {
   const timer = setTimeout(() => finish([]), HTTP_POLL_TIMEOUT);
   client.pendingPollResolve = finish;
 
-  req.on("close", () => {
+  const cleanup = (): void => {
     if (done) return;
     done = true;
     clearTimeout(timer);
     if (client.pendingPollResolve === finish) client.pendingPollResolve = null;
-  });
+  };
+
+  req.on("close", cleanup);
+  res.on("close", cleanup);
 }

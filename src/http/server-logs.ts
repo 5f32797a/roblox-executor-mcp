@@ -37,10 +37,26 @@ function classifyLevel(args: unknown[]): ServerLogEntry["level"] {
   return "info";
 }
 
+function safeStringify(value: unknown): string {
+  if (typeof value === "string") return value;
+  if (value instanceof Error) return value.stack || value.message;
+  const seen = new WeakSet<object>();
+  try {
+    return JSON.stringify(value, (_key, v: unknown) => {
+      if (typeof v === "bigint") return v.toString();
+      if (typeof v === "object" && v !== null) {
+        if (seen.has(v)) return "[Circular]";
+        seen.add(v);
+      }
+      return v;
+    }) ?? String(value);
+  } catch {
+    return String(value);
+  }
+}
+
 function pushLog(level: ServerLogEntry["level"], args: unknown[]): void {
-  const message = args
-    .map((a) => (typeof a === "string" ? a : JSON.stringify(a)))
-    .join(" ");
+  const message = args.map((a) => safeStringify(a)).join(" ");
   logBuffer.unshift({
     timestamp: new Date().toISOString(),
     level,

@@ -1,7 +1,13 @@
 import {
   getActiveClientId,
+  parsePinnedPlaceId,
   resolveTargetClient,
 } from "../../../bridge/handlers/shared/registry.js";
+import {
+  readCachedManifest,
+  readCachedScriptSource,
+  resolveCachedPlaceDir,
+} from "../../../bridge/handlers/shared/place-export-store.js";
 import {
   getScriptSourceIndex,
   type ScriptSourceIndex,
@@ -34,10 +40,14 @@ const MAPPING_OFF_MESSAGE =
  */
 export function startScriptMappingIfNeeded(
   clientId: string,
-  index: Pick<ScriptSourceIndex, "mappingDisabled" | "scripts" | "sourcesToMap">,
+  index: Pick<ScriptSourceIndex, "mappingDisabled" | "scripts" | "sourcesToMap"> & {
+    hasFinishedMapping?: boolean;
+  },
   start = true
 ): string | null {
-  const notStarted = index.mappingDisabled || (index.scripts.length === 0 && index.sourcesToMap === 0);
+  const notStarted =
+    index.mappingDisabled ||
+    (!index.hasFinishedMapping && index.scripts.length === 0 && index.sourcesToMap === 0);
   if (!notStarted) return null;
   if (start) {
     const requestId = SendArbitraryDataToClient("start-script-mapping", {}, undefined, clientId);
@@ -83,6 +93,27 @@ export function fetchScriptSearchIndex(
   }
 
   if (index.scripts.length === 0) {
+    if (index.hasFinishedMapping && index.sourcesToMap === 0) {
+      return {
+        ok: false,
+        response: toolTextResponse(
+          "Script indexing finished, but no client scripts were discovered (0/0).",
+          {},
+          true
+        ),
+      };
+    }
+    if (index.hasFinishedMapping && index.sourcesToMap > 0) {
+      return {
+        ok: false,
+        response: toolTextResponse(
+          `Script indexing finished, but 0 of ${index.sourcesToMap} scripts were uploaded ` +
+            `(${index.processedSources} processed, ${index.skippedSources} skipped). All decompilations may have failed.`,
+          {},
+          true
+        ),
+      };
+    }
     return {
       ok: false,
       response: toolTextResponse(
@@ -94,4 +125,75 @@ export function fetchScriptSearchIndex(
   }
 
   return { ok: true, index };
+}
+
+export async function resolveOfflinePlaceId(explicitPlaceId?: number): Promise<number | null> {
+  if (explicitPlaceId !== undefined) {
+    return Number.isSafeInteger(explicitPlaceId) && explicitPlaceId > 0 ? explicitPlaceId : null;
+  }
+  const activeId = getActiveClientId();
+  const pinned = parsePinnedPlaceId(activeId);
+  if (pinned !== null) return pinned;
+  if (resolveTargetClient(activeId)) return null;
+  return null;
+}
+
+export async function fetchCachedScriptSearchIndex(
+  placeId: number
+): Promise<ScriptSearchIndexResult> {
+  const placeDir = await resolveCachedPlaceDir(placeId);
+  const manifest = await readCachedManifest(placeId);
+  if (!placeDir || !manifest) {
+    return {
+      ok: false,
+      response: toolTextResponse(
+        `Cached place not found: place:${placeId}. Use list-clients to see available cached places.`,
+        {},
+        true
+      ),
+    };
+  }
+
+  const scripts: StoredScriptSource[] = [];
+  for (const [key, entry] of Object.entries(manifest.scripts || {})) {
+    const loaded = await readCachedScriptSource(placeId, key);
+    if (!loaded) continue;
+    scripts.push({
+      debugId: loaded.entry.debugId || key,
+      path: loaded.entry.path,
+      source: loaded.source,
+      sourceHash: loaded.entry.sourceHash,
+      updatedAt: loaded.entry.updatedAt,
+    });
+  }
+
+  if (scripts.length === 0) {
+    return {
+      ok: false,
+      response: toolTextResponse(
+        `Cached place place:${placeId} (${manifest.placeName}) contains 0 scripts.`,
+        {},
+        true
+      ),
+    };
+  }
+
+  return {
+    ok: true,
+    index: {
+      clientId: `place:${placeId}`,
+      placeId: manifest.placeId,
+      jobId: "cached",
+      hasFinishedMapping: manifest.hasFinishedMapping,
+      mappingDisabled: manifest.mappingDisabled,
+      syncState: manifest.syncState,
+      mappedSources: scripts.length,
+      processedSources: scripts.length,
+      skippedSources: manifest.skippedSources,
+      sourcesToMap: manifest.sourcesToMap || scripts.length,
+      sourceGap: manifest.sourceGap,
+      sourceIndexComplete: manifest.sourceIndexComplete,
+      scripts,
+    },
+  };
 }

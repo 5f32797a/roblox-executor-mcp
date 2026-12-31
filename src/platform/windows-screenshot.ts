@@ -1,3 +1,4 @@
+import { randomUUID } from "crypto";
 import { execSync } from "child_process";
 import fs from "fs";
 import os from "os";
@@ -74,7 +75,7 @@ if ($found.Count -eq 0) {
 }
 `;
 
-  const tmpFile = path.join(os.tmpdir(), `roblox_enum_${Date.now()}.ps1`);
+  const tmpFile = path.join(os.tmpdir(), `roblox_enum_${randomUUID()}.ps1`);
   try {
     fs.writeFileSync(tmpFile, ps, "utf-8");
     const raw = execSync(
@@ -97,7 +98,11 @@ function captureWindowPNG(
   maxWidth: number = DEFAULT_SCREENSHOT_MAX_WIDTH,
   jpegQuality: number = DEFAULT_SCREENSHOT_JPEG_QUALITY
 ): string {
-  const outFile = path.join(os.tmpdir(), `roblox_screenshot_${Date.now()}.b64`);
+  const hwndStr = String(hwnd).trim();
+  if (!/^-?\d+$/.test(hwndStr)) {
+    throw new Error(`Invalid window handle: ${hwndStr}`);
+  }
+  const outFile = path.join(os.tmpdir(), `roblox_screenshot_${randomUUID()}.b64`);
   const safeMaxWidth = Math.max(320, Math.min(Math.floor(maxWidth) || DEFAULT_SCREENSHOT_MAX_WIDTH, 3840));
   const safeQuality = Math.max(30, Math.min(Math.floor(jpegQuality) || DEFAULT_SCREENSHOT_JPEG_QUALITY, 95));
   const ps = `
@@ -117,7 +122,7 @@ public class WinCapture {
 }
 "@
 
-$hwnd = [IntPtr]::new([long]${hwnd})
+$hwnd = [IntPtr]::new([long]$env:ROBLOX_MCP_SCREENSHOT_HWND)
 
 if ([WinCapture]::IsIconic($hwnd)) {
     [WinCapture]::ShowWindow($hwnd, 9) | Out-Null
@@ -133,50 +138,77 @@ if ($w -le 0 -or $h -le 0) {
     exit 1
 }
 
-$bmp = New-Object System.Drawing.Bitmap($w, $h)
-$gfx = [System.Drawing.Graphics]::FromImage($bmp)
-$hdc = $gfx.GetHdc()
-[WinCapture]::PrintWindow($hwnd, $hdc, 2) | Out-Null
-$gfx.ReleaseHdc($hdc)
-$gfx.Dispose()
+$bmp = $null
+$gfx = $null
+$hdc = [IntPtr]::Zero
+$final = $null
+$resized = $null
+$rg = $null
+$encParams = $null
+$ms = $null
+try {
+    $bmp = New-Object System.Drawing.Bitmap($w, $h)
+    $gfx = [System.Drawing.Graphics]::FromImage($bmp)
+    $hdc = $gfx.GetHdc()
+    [WinCapture]::PrintWindow($hwnd, $hdc, 2) | Out-Null
+    $gfx.ReleaseHdc($hdc)
+    $hdc = [IntPtr]::Zero
+    $gfx.Dispose()
+    $gfx = $null
 
-# Downscale to keep vision-token cost low.
-$maxWidth = ${safeMaxWidth}
-$final = $bmp
-if ($w -gt $maxWidth) {
-    $ratio = $maxWidth / $w
-    $nw = [int]($w * $ratio)
-    $nh = [int]($h * $ratio)
-    $resized = New-Object System.Drawing.Bitmap($nw, $nh)
-    $rg = [System.Drawing.Graphics]::FromImage($resized)
-    $rg.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
-    $rg.DrawImage($bmp, 0, 0, $nw, $nh)
-    $rg.Dispose()
-    $bmp.Dispose()
-    $final = $resized
+    # Downscale to keep vision-token cost low.
+    $maxWidth = ${safeMaxWidth}
+    $final = $bmp
+    if ($w -gt $maxWidth) {
+        $ratio = $maxWidth / $w
+        $nw = [int]($w * $ratio)
+        $nh = [int]($h * $ratio)
+        $resized = New-Object System.Drawing.Bitmap($nw, $nh)
+        $rg = [System.Drawing.Graphics]::FromImage($resized)
+        $rg.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+        $rg.DrawImage($bmp, 0, 0, $nw, $nh)
+        $final = $resized
+    }
+
+    # Encode as JPEG to shrink payload vs raw PNG.
+    $jpgCodec = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq 'image/jpeg' } | Select-Object -First 1
+    $encParams = New-Object System.Drawing.Imaging.EncoderParameters(1)
+    $encParams.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter([System.Drawing.Imaging.Encoder]::Quality, [long]${safeQuality})
+
+    $ms = New-Object System.IO.MemoryStream
+    $final.Save($ms, $jpgCodec, $encParams)
+    $bytes = $ms.ToArray()
+    $b64 = [Convert]::ToBase64String($bytes)
+    [System.IO.File]::WriteAllText($env:ROBLOX_MCP_SCREENSHOT_OUT, $b64)
+    Write-Output 'OK'
+} finally {
+    if ($gfx -ne $null) {
+        if ($hdc -ne [IntPtr]::Zero) { $gfx.ReleaseHdc($hdc) }
+        $gfx.Dispose()
+    }
+    if ($rg -ne $null) { $rg.Dispose() }
+    if ($ms -ne $null) { $ms.Dispose() }
+    if ($encParams -ne $null) { $encParams.Dispose() }
+    if ($resized -ne $null) { $resized.Dispose() }
+    if ($bmp -ne $null) { $bmp.Dispose() }
 }
-
-# Encode as JPEG to shrink payload vs raw PNG.
-$jpgCodec = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq 'image/jpeg' } | Select-Object -First 1
-$encParams = New-Object System.Drawing.Imaging.EncoderParameters(1)
-$encParams.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter([System.Drawing.Imaging.Encoder]::Quality, [long]${safeQuality})
-
-$ms = New-Object System.IO.MemoryStream
-$final.Save($ms, $jpgCodec, $encParams)
-$final.Dispose()
-$bytes = $ms.ToArray()
-$ms.Dispose()
-$b64 = [Convert]::ToBase64String($bytes)
-[System.IO.File]::WriteAllText('${outFile.replace(/\\/g, "\\\\")}', $b64)
-Write-Output 'OK'
 `;
 
-  const tmpFile = path.join(os.tmpdir(), `roblox_capture_${Date.now()}.ps1`);
+  const tmpFile = path.join(os.tmpdir(), `roblox_capture_${randomUUID()}.ps1`);
   try {
     fs.writeFileSync(tmpFile, ps, "utf-8");
     execSync(
       `powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "${tmpFile}"`,
-      { encoding: "utf-8", timeout: 15000, windowsHide: true }
+      {
+        encoding: "utf-8",
+        timeout: 15000,
+        windowsHide: true,
+        env: {
+          ...process.env,
+          ROBLOX_MCP_SCREENSHOT_HWND: hwndStr,
+          ROBLOX_MCP_SCREENSHOT_OUT: outFile,
+        },
+      }
     );
 
     if (!fs.existsSync(outFile)) throw new Error("PrintWindow did not produce output file");

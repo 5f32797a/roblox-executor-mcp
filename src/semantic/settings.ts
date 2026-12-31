@@ -43,7 +43,7 @@ export const SEMANTIC_CONFIG_DIR = path.join(os.homedir(), ".roblox-mcp");
 export const SEMANTIC_SETTINGS_PATH = path.join(SEMANTIC_CONFIG_DIR, "semantic-search.json");
 
 export const DEFAULT_SEMANTIC_SETTINGS: SemanticSettings = {
-  enabled: true,
+  enabled: false,
   provider: "openai",
   openaiApiKey: "",
   openaiBaseUrl: "https://api.openai.com/v1",
@@ -155,11 +155,13 @@ export async function saveSemanticSettings(input: SemanticSettingsInput): Promis
 
 export function toPublicSemanticSettings(settings: SemanticSettings): PublicSemanticSettings {
   const key = settings.openaiApiKey;
+  const masked =
+    key.length === 0 ? "" : key.length < 12 ? "••••" : `${key.slice(0, 3)}...${key.slice(-4)}`;
   return {
     enabled: settings.enabled,
     provider: settings.provider,
     openaiApiKeySet: key.length > 0,
-    openaiApiKeyMasked: key ? `${key.slice(0, 3)}...${key.slice(-4)}` : "",
+    openaiApiKeyMasked: masked,
     openaiBaseUrl: settings.openaiBaseUrl,
     openaiModel: settings.openaiModel,
     ollamaBaseUrl: settings.ollamaBaseUrl,

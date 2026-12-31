@@ -9,7 +9,7 @@ export function GET(_req: IncomingMessage, res: ServerResponse): void {
     JSON.stringify({
       startTime: serverStartTime,
       clientCount: getActiveClients().length,
-      version: "1.0.0",
+      version: "2.0.0",
     })
   );
 }

@@ -279,15 +279,28 @@ test("sustained fast successes remain healthy and cooldowns affect resolved plan
   }
   assert.equal(getDecompilerHealthSnapshot().providers.konstant?.status, "healthy");
 
+  const settings = structuredClone(DEFAULT_DECOMPILER_SETTINGS);
+  settings.providerOrder = ["fission", "builtin", "luaexpert", "shiny", "oracle", "konstant"];
+  settings.providers.fission.enabled = true;
+  for (let attempt = 1; attempt <= 2; attempt += 1) {
+    recordDecompilerProviderFailure({
+      id: "fission",
+      errorMessage: "provider failed",
+      runtime: DEFAULT_DECOMPILER_RUNTIME_SETTINGS,
+      clientId: "health-test",
+    });
+    assert.equal(
+      resolveDecompilerProviders(settings, { clientId: "health-test" }).orderedProviders[0],
+      "fission",
+      `failure ${attempt} must not trigger cooldown yet`
+    );
+  }
   recordDecompilerProviderFailure({
     id: "fission",
     errorMessage: "provider failed",
     runtime: DEFAULT_DECOMPILER_RUNTIME_SETTINGS,
     clientId: "health-test",
   });
-  const settings = structuredClone(DEFAULT_DECOMPILER_SETTINGS);
-  settings.providerOrder = ["fission", "builtin", "luaexpert", "shiny", "oracle", "konstant"];
-  settings.providers.fission.enabled = true;
   assert.notEqual(
     resolveDecompilerProviders(settings, { clientId: "health-test" }).orderedProviders[0],
     "fission"
@@ -675,6 +688,19 @@ test("built-in health is client scoped and stale observations are rejected", () 
   assert.equal(getDecompilerHealthSnapshot("client-a").providers.builtin?.status, "timing_out");
   assert.equal(getDecompilerHealthSnapshot("client-b").providers.builtin?.status, "healthy");
 
+  for (let attempt = 1; attempt <= 2; attempt += 1) {
+    recordDecompilerProviderFailure({
+      id: "builtin",
+      clientId: "client-a-cooldown",
+      runtime,
+      errorMessage: "failed",
+    });
+    assert.equal(
+      shouldSkipDecompilerProvider("builtin", runtime, "client-a-cooldown").skip,
+      false,
+      `failure ${attempt} must not trigger cooldown yet`
+    );
+  }
   recordDecompilerProviderFailure({
     id: "builtin",
     clientId: "client-a-cooldown",
@@ -722,11 +748,18 @@ test("semantic index status formatting uses the canonical completeness value", (
   });
   assert.match(warning ?? "", /source sync is incomplete/i);
 
+  const emptyWarning = semanticPartialIndexWarning({
+    chunkCount: 0,
+    embeddedChunks: 0,
+    sourceIndexComplete: true,
+  });
+  assert.match(emptyWarning ?? "", /no script chunks are indexed yet/i);
+
   assert.equal(
     semanticIndexReadyMessage(
       { chunkCount: 0, embeddedChunks: 0, sourceIndexComplete: true },
       { mappedSources: 0, sourcesToMap: 0, skippedSources: 0 }
     ),
-    "Semantic index ready: 0/0 chunks embedded."
+    "No script chunks available to index (0/0 chunks embedded)."
   );
 });

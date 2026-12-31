@@ -5,6 +5,10 @@ import {
   DEFAULT_DASHBOARD_SETTINGS,
   normalizeDashboardSettings,
 } from "../dist/dashboard/settings.js";
+import {
+  DEFAULT_SEMANTIC_SETTINGS,
+  validateSemanticSettings,
+} from "../dist/semantic/settings.js";
 
 test("dashboard settings normalize complete custom themes", () => {
   const settings = normalizeDashboardSettings({
@@ -60,4 +64,12 @@ test("dashboard settings reject unsupported values without damaging valid fields
   assert.equal(settings.backgroundMedia.type, DEFAULT_DASHBOARD_SETTINGS.backgroundMedia.type);
   assert.equal(settings.backgroundMedia.url, DEFAULT_DASHBOARD_SETTINGS.backgroundMedia.url);
   assert.equal(settings.backgroundMedia.opacity, 1);
+});
+
+test("semantic search defaults to disabled until explicitly enabled", () => {
+  assert.equal(DEFAULT_SEMANTIC_SETTINGS.enabled, false);
+  assert.equal(
+    validateSemanticSettings(DEFAULT_SEMANTIC_SETTINGS),
+    "Semantic search is disabled.",
+  );
 });

@@ -32,11 +32,19 @@ export async function GET(req: IncomingMessage, res: ServerResponse, url: URL): 
   const settings = await loadSemanticSettings();
   const canRead = validateSemanticSettings(settings) === null;
 
-  res.writeHead(200, { "Content-Type": "application/json" });
+  res.writeHead(200, {
+    "Content-Type": "application/json",
+    "Cache-Control": "no-store",
+  });
   res.end(
     JSON.stringify({
       clientId: index.clientId,
       hasFinishedMapping: index.hasFinishedMapping,
+      mappingDisabled: index.mappingDisabled,
+      syncState: index.syncState,
+      sourceIndexComplete: index.sourceIndexComplete,
+      sourceGap: index.sourceGap,
+      skippedSources: index.skippedSources,
       mappedSources: index.mappedSources,
       processedSources: index.processedSources,
       sourcesToMap: index.sourcesToMap,
@@ -44,7 +52,7 @@ export async function GET(req: IncomingMessage, res: ServerResponse, url: URL): 
         debugId: s.debugId,
         path: s.path,
         lines: s.source.split("\n").length,
-        bytes: s.source.length,
+        bytes: Buffer.byteLength(s.source, "utf8"),
         updatedAt: s.updatedAt,
         hasEmbeddings: canRead
           ? getScriptIndexStatus(s.debugId, index, settings).isFullyIndexed

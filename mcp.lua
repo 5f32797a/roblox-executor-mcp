@@ -25,4 +25,5 @@ end
 local source = fetchUrl("http://" .. BridgeURL .. "/script.luau")
     or fetchUrl("https://raw.githubusercontent.com/5f32797a/roblox-executor-mcp/main/connector.luau")
 assert(type(source) == "string" and #source > 0, "[roblox-mcp] Failed to download connector from local server or GitHub fallback.")
-loadstring(source)({ BridgeURL = BridgeURL })
+local enableScriptMapping = not (type(env) == "table" and env.EnableScriptMapping == false)
+loadstring(source)({ BridgeURL = BridgeURL, EnableScriptMapping = enableScriptMapping })

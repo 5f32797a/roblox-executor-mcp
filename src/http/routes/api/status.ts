@@ -6,14 +6,34 @@ import { loadSemanticSettings, validateSemanticSettings } from "../../../semanti
 import { getSemanticIndexStats } from "../../../semantic/vector-index.js";
 
 import { serverStartTime } from "../../../config.js";
+import {
+  getPlacesRoot,
+  isPlaceExportEnabled,
+  listCachedPlaces,
+} from "../../../bridge/handlers/shared/place-export-store.js";
 
+let cachedPlaceCountMemo: { expiresAt: number; count: number } | null = null;
+
+async function getCachedPlaceCount(): Promise<number> {
+  if (cachedPlaceCountMemo && cachedPlaceCountMemo.expiresAt > Date.now()) {
+    return cachedPlaceCountMemo.count;
+  }
+  const count = (await listCachedPlaces()).length;
+  cachedPlaceCountMemo = { expiresAt: Date.now() + 5000, count };
+  return count;
+}
 
 export async function GET(_req: IncomingMessage, res: ServerResponse): Promise<void> {
   const active = getActiveClients();
   const settings = await loadSemanticSettings();
   const canReadSemanticStats = validateSemanticSettings(settings) === null;
+  const placeExportEnabled = isPlaceExportEnabled();
+  const cachedPlaceCount = placeExportEnabled ? await getCachedPlaceCount() : 0;
 
-  res.writeHead(200, { "Content-Type": "application/json" });
+  res.writeHead(200, {
+    "Content-Type": "application/json",
+    "Cache-Control": "no-store",
+  });
   res.end(
     JSON.stringify({
       startedAt: serverStartTime,
@@ -22,6 +42,9 @@ export async function GET(_req: IncomingMessage, res: ServerResponse): Promise<v
       clientCount: active.length,
       role: "Primary",
       relayClients: relayClients.size,
+      placeExportEnabled,
+      placeExportDir: getPlacesRoot(),
+      cachedPlaceCount,
       clients: active.map((c) => {
         const scriptIndex = getScriptSourceIndex({
           clientId: c.clientId,
@@ -42,12 +65,16 @@ export async function GET(_req: IncomingMessage, res: ServerResponse): Promise<v
           transport: c.transport,
           scriptSync: {
             hasFinishedMapping: scriptIndex.hasFinishedMapping,
+            mappingDisabled: scriptIndex.mappingDisabled,
+            syncState: scriptIndex.syncState,
             mappedSources: scriptIndex.mappedSources,
             processedSources: scriptIndex.processedSources,
             skippedSources: scriptIndex.skippedSources,
             sourcesToMap: scriptIndex.sourcesToMap,
             sourceGap: scriptIndex.sourceGap,
             sourceIndexComplete: scriptIndex.sourceIndexComplete,
+            ...(scriptIndex.scanErrors !== undefined ? { scanErrors: scriptIndex.scanErrors } : {}),
+            ...(scriptIndex.lastError ? { lastError: scriptIndex.lastError } : {}),
           },
           semanticIndex,
         };
