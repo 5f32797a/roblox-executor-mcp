@@ -12,6 +12,8 @@ import {
   setInstanceRole,
 } from "../shared/communication.js";
 import { resetRegistry } from "../shared/registry.js";
+import { loadDecompilerSettings } from "../../../decompiler/settings.js";
+import { ensureConfiguredLocalDecompilerProvidersRunning } from "../../../http/routes/api/decompiler-settings/setup.js";
 
 export async function startAsPrimary(): Promise<void> {
   await loadRoutes();
@@ -51,6 +53,17 @@ export async function startAsPrimary(): Promise<void> {
         },
       });
       wss.on("connection", (ws, req) => dispatchWs(ws, req));
+
+      if (
+        !process.env.NODE_TEST_CONTEXT &&
+        process.env.ROBLOX_MCP_DISABLE_LOCAL_DECOMPILER_AUTOSTART !== "1"
+      ) {
+        void loadDecompilerSettings()
+          .then((settings) => ensureConfiguredLocalDecompilerProvidersRunning(settings))
+          .catch((err) => {
+            console.error("[Primary] Local decompiler auto-start failed:", err);
+          });
+      }
 
       resolve();
     });
